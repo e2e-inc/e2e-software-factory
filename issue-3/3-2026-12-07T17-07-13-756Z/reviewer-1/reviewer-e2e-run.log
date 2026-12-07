@@ -1,0 +1,80 @@
+$ e2e run --no-cache
+
+ RUN  e2e v0.26.1 /home/user/repo
+      run 01a25181-b8cb-700a-a131-5bb4fef1bd45 · targets: web
+      model gateway/openai/gpt-6-luna
+
+ℹ leasing 2 browser(s) from e2b
+ℹ e2b (2 of 2): browser sandbox ijeld7pkyfzoppdcg52ey
+ℹ e2b (1 of 2): browser sandbox io973w27848wixvlx0giw
+ℹ e2b: leased ijeld7pkyfzoppdcg52ey
+ℹ e2b: leased io973w27848wixvlx0giw
+ ✓ web engine for target "web" prepared 10.60s
+ ✓ target "web" command at http://localhost:5173/ ready 430ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > planner runs on GPT-6.2 Astra 569ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > reviewer runs on Gemini 4 Neon from Vertex 33ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > merger runs on Opus 5.5 at medium effort 35ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > reviewer env routes to Vertex through the AI Gateway 35ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > planner env uses the gateway even with an Anthropic key 32ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > Claude agents keep the direct Anthropic path 32ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > gateway agents need AI_GATEWAY_API_KEY 31ms
+   ✓ |web| tests/factory-agents.e2e.ts > factory agents > review findings reach the implementer 35ms
+ ✓ |web| tests/factory-agents.e2e.ts (8 tests) 802ms
+   ✓ remaining count > counts a new todo as remaining > agent.act "Add a todo named {title}" 6.11s · 3 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > counts a new todo as remaining 7.27s ai 16.9k tokens · 95% cached · $0.0003
+   ✓ todos > adds a todo to the list > agent.act "Add a todo named {title}" 6.08s · 3 model calls
+   ✓ |web| tests/todos.e2e.ts > todos > adds a todo to the list 6.71s ai 16.9k tokens · 95% cached · $0.0003
+   ✓ remaining count > counts each added todo > agent.act "Add a todo named {title}" 5.80s · 3 model calls
+   ✓ todos > marks a todo as done > agent.act "Add a todo named {title}" 5.55s · 3 model calls
+   ✓ remaining count > counts each added todo > agent.act "Add a todo named {title}" 4.91s · 3 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > counts each added todo 11.21s ai 34.3k tokens · 95% cached · $0.0007
+   ✓ todos > marks a todo as done > agent.act "Add a todo named {title}" 7.33s · 3 model calls
+   ✓ remaining count > excludes a completed todo > agent.act "Add a todo named {title}" 5.46s · 3 model calls
+   ✓ todos > marks a todo as done > agent.act "Mark {title} as done" 4.08s · 2 model calls
+   ✓ |web| tests/todos.e2e.ts > todos > marks a todo as done 17.43s ai 45.7k tokens · 94% cached · $0.0009
+   ✓ remaining count > excludes a completed todo > agent.act "Add a todo named {title}" 6.59s · 3 model calls
+   ✓ remaining count > excludes a completed todo > agent.act "Mark {title} as done" 2.63s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > excludes a completed todo 15.20s ai 45.7k tokens · 94% cached · $0.0009
+   ✓ todos > deletes a todo > agent.act "Add a todo named {title}" 8.57s · 3 model calls
+   ✓ todos > deletes a todo > agent.act "Add a todo named {title}" 4.65s · 3 model calls
+   ✓ remaining count > excludes every completed todo among several > agent.act "Add a todo named {title}" 5.68s · 3 model calls
+   ✓ todos > deletes a todo > agent.act "Delete the todo named {title}" 2.82s · 2 model calls
+   ✓ |web| tests/todos.e2e.ts > todos > deletes a todo 16.52s ai 45.8k tokens · 94% cached · $0.0010
+   ✓ |web| tests/todos.e2e.ts > todos > ignores an empty submission 927ms
+ ✓ |web| tests/todos.e2e.ts (4 tests) 41.59s ai 108.4k tokens · 94% cached · $0.0023
+   ✓ remaining count > excludes every completed todo among several > agent.act "Add a todo named {title}" 5.12s · 3 model calls
+   ✓ remaining count > excludes every completed todo among several > agent.act "Add a todo named {title}" 5.98s · 3 model calls
+   ✓ remaining count > excludes every completed todo among several > agent.act "Mark {title} as done" 3.88s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > excludes every completed todo among several 21.18s ai 63.8k tokens · 94% cached · $0.0014
+   ✓ remaining count > counts a todo again when it is unchecked > agent.act "Add a todo named {title}" 5.82s · 3 model calls
+   ✓ remaining count > counts a todo again when it is unchecked > agent.act "Add a todo named {title}" 4.80s · 3 model calls
+   ✓ remaining count > counts a todo again when it is unchecked > agent.act "Mark {title} as done" 4.14s · 2 model calls
+   ✓ remaining count > counts a todo again when it is unchecked > agent.act "Mark {title} as not done" 4.06s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > counts a todo again when it is unchecked 19.34s ai 57.6k tokens · 94% cached · $0.0012
+   ✓ remaining count > shows zero when every todo is done > agent.act "Add a todo named {title}" 5.73s · 3 model calls
+   ✓ remaining count > shows zero when every todo is done > agent.act "Mark {title} as done" 2.68s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > shows zero when every todo is done 9.02s ai 28.1k tokens · 95% cached · $0.0005
+   ✓ remaining count > drops a deleted todo from the count > agent.act "Add a todo named {title}" 7.05s · 3 model calls
+   ✓ remaining count > drops a deleted todo from the count > agent.act "Add a todo named {title}" 5.76s · 3 model calls
+   ✓ remaining count > drops a deleted todo from the count > agent.act "Delete the todo named {title}" 4.70s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > drops a deleted todo from the count 18.09s ai 45.8k tokens · 94% cached · $0.0010
+   ✓ remaining count > keeps the count when a done todo is deleted > agent.act "Add a todo named {title}" 5.71s · 3 model calls
+   ✓ remaining count > keeps the count when a done todo is deleted > agent.act "Add a todo named {title}" 6.19s · 3 model calls
+   ✓ remaining count > keeps the count when a done todo is deleted > agent.act "Mark {title} as done" 3.10s · 2 model calls
+   ✓ remaining count > keeps the count when a done todo is deleted > agent.act "Delete the todo named {title}" 5.76s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > keeps the count when a done todo is deleted 21.27s ai 57.3k tokens · 94% cached · $0.0012
+   ✓ |web| tests/remaining.e2e.ts > remaining count > hides the count when the list is empty 574ms
+   ✓ remaining count > keeps the count after a reload > agent.act "Add a todo named {title}" 5.84s · 3 model calls
+   ✓ remaining count > keeps the count after a reload > agent.act "Add a todo named {title}" 6.20s · 3 model calls
+   ✓ remaining count > keeps the count after a reload > agent.act "Mark {title} as done" 3.18s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > keeps the count after a reload 16.09s ai 46.1k tokens · 94% cached · $0.0010
+ ✓ |web| tests/remaining.e2e.ts (10 tests) 139.23s ai 395.5k tokens · 94% cached · $0.0083
+ℹ e2b: released 2 browser(s)
+
+ Test Files  3 passed (3)
+      Tests  22 passed (22)
+         AI  503.9k tokens · 94% cached · $0.0105 · 88 model calls · gateway/openai/gpt-6-luna
+   Start at  17:16:36
+   Duration  140.41s (2m 20s, startup 430ms)
+
+E2E=0

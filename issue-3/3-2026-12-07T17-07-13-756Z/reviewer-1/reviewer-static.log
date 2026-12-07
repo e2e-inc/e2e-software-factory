@@ -1,0 +1,10 @@
+$ oxlint --deny-warnings
+LINT=0
+$ oxfmt --check
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 9ms on 47 files using 4 threads.
+FMT=0
+$ tsc
+TC=0
