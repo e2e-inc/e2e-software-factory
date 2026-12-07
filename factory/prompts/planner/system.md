@@ -1,7 +1,10 @@
 ---
 # Settings for this agent. Edit them like the prompt below.
-model: claude-opus-5-5
+# A `provider/model` ID runs Claude Code through the Vercel AI Gateway (AI_GATEWAY_API_KEY).
+model: openai/gpt-6.2-astra
 effort: high
+providerOptions:
+  openai: { reasoningEffort: high }
 maxTurns: 80
 maxBudgetUsd: 5
 # The planner reads; it never changes the repository.

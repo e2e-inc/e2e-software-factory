@@ -132,7 +132,10 @@ async function doctor(): Promise<void> {
     if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
     return `${model} via ${base}`;
   });
-  await check('AI_GATEWAY_API_KEY (GPT-6 Luna for e2e agent steps)', () => requireEnv('AI_GATEWAY_API_KEY') && '');
+  await check(
+    'AI_GATEWAY_API_KEY (planner, reviewer, and GPT-6 Luna for e2e agent steps)',
+    () => requireEnv('AI_GATEWAY_API_KEY') && '',
+  );
   await check('E2B_API_KEY', () => requireEnv('E2B_API_KEY') && '');
   for (const agent of ['planner', 'implementer', 'reviewer', 'merger'] as const) {
     await check(`Prompt ${agent}`, () => {

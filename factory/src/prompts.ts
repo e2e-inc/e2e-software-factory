@@ -14,9 +14,16 @@ export type AgentSettings = {
   maxBudgetUsd?: number;
   /** Built-in tools the agent may not use, such as `Write` for a read-only agent. */
   disallowedTools?: string[];
+  /** AI Gateway provider options for gateway models (`provider/model`), sent as CLAUDE_CODE_EXTRA_BODY. */
+  providerOptions?: Record<string, unknown>;
 };
 
 export type AgentPrompt = AgentSettings & { name: AgentName; system: string };
+
+/** A model ID written as `provider/model`, such as `google/gemini-4-neon`, is served by the Vercel AI Gateway. */
+export function isGatewayModel(model: string): boolean {
+  return model.includes('/');
+}
 
 export const PROMPTS_DIR = resolve(ROOT, 'factory/prompts');
 

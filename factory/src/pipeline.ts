@@ -675,7 +675,7 @@ function renderPullRequest(input: {
     .join('\n\n');
 }
 
-function renderReview(review: Review, approved: boolean, evidence: string): string {
+export function renderReview(review: Review, approved: boolean, evidence: string): string {
   return [
     `## ${approved ? '✅ Approved' : '🔁 Changes requested'} by the reviewer agent`,
     review.summary,

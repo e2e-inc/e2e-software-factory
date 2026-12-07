@@ -1,6 +1,6 @@
 import { query, type McpServerConfig, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { FactoryConfig } from './config.ts';
-import type { AgentPrompt } from './prompts.ts';
+import { isGatewayModel, type AgentPrompt, type AgentSettings } from './prompts.ts';
 import type { Workspace } from './sandbox.ts';
 import type { StageTrace } from './trace/recorder.ts';
 
@@ -15,7 +15,7 @@ export class AgentError extends Error {
 }
 
 /**
- * How Claude Code reaches Claude: an Anthropic API key, an explicit base URL and token,
+ * How Claude Code reaches a Claude model ID such as `claude-opus-5-5`: an Anthropic API key, an explicit base URL and token,
  * or, with neither, the Vercel AI Gateway's Anthropic-compatible endpoint.
  */
 export function claudeAuthEnv(): Record<string, string> {
@@ -34,8 +34,33 @@ export function claudeAuthEnv(): Record<string, string> {
   throw new Error('Set ANTHROPIC_API_KEY, or AI_GATEWAY_API_KEY to reach Claude through the Vercel AI Gateway');
 }
 
+/** The AI Gateway's Claude Code endpoint, which serves any `provider/model` ID through Anthropic's API shape. */
+export const GATEWAY_CLAUDE_CODE_URL = 'https://ai-gateway.vercel.sh/claude-code';
+
 /**
- * Runs one Claude agent. The Agent SDK runs on the host, the Claude Code process runs in
+ * How Claude Code reaches an agent's model. A gateway model (`provider/model`, such as GPT or
+ * Gemini) always goes through the AI Gateway's `/claude-code` endpoint, even when
+ * ANTHROPIC_API_KEY is set, since Anthropic cannot serve it; its `providerOptions` are sent as
+ * CLAUDE_CODE_EXTRA_BODY. A Claude model ID uses `claudeAuthEnv()`.
+ */
+export function agentAuthEnv(agent: AgentSettings): Record<string, string> {
+  if (!isGatewayModel(agent.model)) return claudeAuthEnv();
+  const key = process.env.AI_GATEWAY_API_KEY;
+  if (!key) throw new Error(`Set AI_GATEWAY_API_KEY: ${agent.model} runs through the Vercel AI Gateway`);
+  return {
+    ANTHROPIC_BASE_URL: GATEWAY_CLAUDE_CODE_URL,
+    ANTHROPIC_AUTH_TOKEN: key,
+    ANTHROPIC_API_KEY: '',
+    // Non-Anthropic providers (Vertex, Bedrock, OpenAI, ...) reject Anthropic's beta headers.
+    CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+    ...(agent.providerOptions
+      ? { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ providerOptions: agent.providerOptions }) }
+      : {}),
+  };
+}
+
+/**
+ * Runs one agent: Claude Code, on a Claude model or a gateway model (see `agentAuthEnv`). The Agent SDK runs on the host, the Claude Code process runs in
  * the E2B sandbox, and every message is recorded on the stage's trace.
  */
 export async function runAgent<T>(options: {
@@ -55,7 +80,7 @@ export async function runAgent<T>(options: {
   await workspace.refreshTimeout(config.sandbox.timeoutMs);
 
   const env: Record<string, string> = {
-    ...claudeAuthEnv(),
+    ...agentAuthEnv(agent),
     // GPT-6 Luna, through the Vercel AI Gateway, runs the agent steps of the e2e tests.
     AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY ?? '',
     APP_URL: workspace.appUrl,
