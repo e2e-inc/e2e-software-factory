@@ -26,3 +26,7 @@ export function toggleTodo(todos: Todo[], id: string): Todo[] {
 export function removeTodo(todos: Todo[], id: string): Todo[] {
   return todos.filter((todo) => todo.id !== id);
 }
+
+export function countRemaining(todos: Todo[]): number {
+  return todos.filter((todo) => !todo.done).length;
+}
