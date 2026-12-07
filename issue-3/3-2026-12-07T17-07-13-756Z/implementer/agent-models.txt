@@ -1,0 +1,30 @@
+Factory agent models (issue #3), env computed by agentAuthEnv() with ANTHROPIC_API_KEY and AI_GATEWAY_API_KEY both set; tokens redacted
+
+planner
+  model:           openai/gpt-6.2-astra
+  effort:          high
+  providerOptions: {"openai":{"reasoningEffort":"high"}}
+  base URL:        https://ai-gateway.vercel.sh/claude-code
+  env:             {"ANTHROPIC_BASE_URL":"https://ai-gateway.vercel.sh/claude-code","ANTHROPIC_AUTH_TOKEN":"<redacted>","ANTHROPIC_API_KEY":"","CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1","CLAUDE_CODE_EXTRA_BODY":"{\"providerOptions\":{\"openai\":{\"reasoningEffort\":\"high\"}}}"}
+
+implementer
+  model:           claude-opus-5-5
+  effort:          medium
+  providerOptions: -
+  base URL:        (Anthropic API, direct)
+  env:             {"ANTHROPIC_API_KEY":"<redacted>"}
+
+reviewer
+  model:           google/gemini-4-neon
+  effort:          high
+  providerOptions: {"gateway":{"only":["vertex"]}}
+  base URL:        https://ai-gateway.vercel.sh/claude-code
+  env:             {"ANTHROPIC_BASE_URL":"https://ai-gateway.vercel.sh/claude-code","ANTHROPIC_AUTH_TOKEN":"<redacted>","ANTHROPIC_API_KEY":"","CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1","CLAUDE_CODE_EXTRA_BODY":"{\"providerOptions\":{\"gateway\":{\"only\":[\"vertex\"]}}}"}
+
+merger
+  model:           claude-opus-5-5
+  effort:          medium
+  providerOptions: -
+  base URL:        (Anthropic API, direct)
+  env:             {"ANTHROPIC_API_KEY":"<redacted>"}
+
