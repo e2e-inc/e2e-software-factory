@@ -1,0 +1,21 @@
+   ✓ |web| tests/remaining.e2e.ts > remaining count > keeps the count when a done todo is deleted 29.52s ai 57.4k tokens · 94% cached · $0.0012
+   ✓ |web| tests/remaining.e2e.ts > remaining count > hides the count when the list is empty 822ms
+   ✓ remaining count > keeps the count after a reload > agent.act "Add a todo named {title}" 6.35s · 3 model calls
+   ✓ remaining count > keeps the count after a reload > agent.act "Add a todo named {title}" 4.87s · 3 model calls
+   ✓ remaining count > keeps the count after a reload > agent.act "Mark {title} as done" 4.63s · 2 model calls
+   ✓ |web| tests/remaining.e2e.ts > remaining count > keeps the count after a reload 17.00s ai 45.7k tokens · 94% cached · $0.0010
+ ✓ |web| tests/remaining.e2e.ts (10 tests) 166.41s ai 394.6k tokens · 93% cached · $0.0088
+ℹ e2b: released 2 browser(s)
+
+ Test Files  4 passed (4)
+      Tests  38 passed (38)
+         AI  503.4k tokens · 92% cached · $0.0118 · 88 model calls · gateway/openai/gpt-6-luna
+   Start at  14:50:53
+   Duration  167.72s (2m 48s, startup 440ms)
+
+logs
+report.json
+results
+timings.json
+
+[exited with code 0]
