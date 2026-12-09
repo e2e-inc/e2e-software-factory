@@ -1,8 +1,10 @@
 import { test as base, expect } from 'e2e';
+import factoryConfig from '../factory.config.ts';
 import { agentAuthEnv, claudeAuthEnv } from '../factory/src/agent.ts';
 import { renderReview } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
 import type { Review } from '../factory/src/schemas.ts';
+import { evaluateMergeChecks } from '../factory/src/tools.ts';
 
 const authKeys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'AI_GATEWAY_API_KEY'] as const;
 type AuthKey = (typeof authKeys)[number];
@@ -136,5 +138,47 @@ test.describe('factory agents', { tags: ['factory'] }, () => {
     expect(task).toContain('❌ **pnpm test:e2e --no-cache**: remaining.e2e.ts failed');
     expect(task).toContain('**blocking** `src/main.ts:12`: Recount after a todo is deleted.');
     expect(task).toContain('**suggestion**: Name the status region.');
+  });
+
+  test('reviewer task includes e2e explore against the base branch diff', () => {
+    const task = renderTask('reviewer', 'task', {
+      issue: { number: 1, title: 'Show remaining', body: 'Show remaining count.' },
+      plan: 'Add counter.',
+      implementation: '{}',
+      baseBranch: factoryConfig.baseBranch,
+      headSha: 'abc1234',
+      round: 1,
+      previousReview: '(this is the first review)',
+      evidenceDir: 'evidence',
+      checks: '- `pnpm check`',
+      e2eCommand: factoryConfig.e2e.command,
+      e2eExploreCommand: `${factoryConfig.e2e.exploreCommand} --changed-since origin/${factoryConfig.baseBranch}`,
+    });
+
+    expect(factoryConfig.e2e.exploreCommand).toBe('pnpm test:e2e:explore');
+    expect(task).toContain('pnpm test:e2e --no-cache');
+    expect(task).toContain('pnpm test:e2e:explore --changed-since origin/main');
+  });
+
+  test('merge check gate enforces configured required checks', () => {
+    const empty = { total: 0, pending: [], failed: [], passed: [] };
+    const partial = { total: 1, pending: [], failed: [], passed: ['Lint, format, typecheck'] };
+    const complete = { total: 2, pending: [], failed: [], passed: ['Lint, format, typecheck', 'e2e'] };
+    const failing = { total: 2, pending: [], failed: ['e2e (failure)'], passed: ['Lint, format, typecheck'] };
+
+    expect(evaluateMergeChecks(empty, [])).toEqual({ status: 'ready' });
+    expect(evaluateMergeChecks(empty, ['Lint, format, typecheck', 'e2e'])).toEqual({
+      status: 'waiting',
+      message: 'Refused: required checks not yet passed: Lint, format, typecheck, e2e.',
+    });
+    expect(evaluateMergeChecks(partial, ['Lint, format, typecheck', 'e2e'])).toEqual({
+      status: 'waiting',
+      message: 'Refused: required checks not yet passed: e2e.',
+    });
+    expect(evaluateMergeChecks(complete, ['Lint, format, typecheck', 'e2e'])).toEqual({ status: 'ready' });
+    expect(evaluateMergeChecks(failing, ['Lint, format, typecheck', 'e2e'])).toEqual({
+      status: 'failed',
+      message: 'Refused: failing checks: e2e (failure).',
+    });
   });
 });

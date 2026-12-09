@@ -11,6 +11,7 @@
     "typecheck": "tsc",
     "check": "pnpm lint && pnpm fmt:check && pnpm typecheck",
     "test:e2e": "e2e run",
+    "test:e2e:explore": "e2e explore",
     "factory": "node factory/src/cli.ts"
   },
   "devDependencies": {

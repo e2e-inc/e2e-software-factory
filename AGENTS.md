@@ -22,6 +22,7 @@ A small Vite + TypeScript todo app.
 | Typecheck         | `pnpm typecheck`                                                          |
 | All static checks | `pnpm check`                                                              |
 | e2e tests         | `pnpm test:e2e`, one test with `pnpm test:e2e tests/<file>.e2e.ts:<line>` |
+| e2e explore       | `pnpm test:e2e:explore --changed-since origin/main`                       |
 
 Every change must pass `pnpm check` and `pnpm test:e2e`.
 

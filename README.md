@@ -22,15 +22,15 @@ flowchart LR
   merger --> merged[Merged, issue closed]
 ```
 
-| Agent        | Default model                          | Job                                                                                                                                                                           |
-| ------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Planner      | GPT-6.2 Astra, high effort             | Reads the issue and the code, writes the plan, the acceptance criteria, and how each one will be proven. Asks the author a question when the issue can't be built as written. |
-| Implementer  | Claude Opus 5.5, medium effort         | Writes the code and the e2e tests, runs them, and saves screenshots and recordings as proof.                                                                                  |
-| Reviewer     | Gemini 4 Neon (Vertex AI), high effort | A separate agent in a fresh sandbox. Re-runs every check and the whole e2e suite with `--no-cache`, walks the app itself, and approves or requests changes.                   |
-| Merger       | Claude Opus 5.5, medium effort         | Lands the exact commit the reviewer approved, once CI is green. Resolves merge conflicts, which sends the change back to review.                                              |
-| e2e verifier | GPT-6 Luna, high reasoning             | Runs every `agent.act` and `agent.assert` step in the e2e tests in a real browser.                                                                                            |
+| Agent        | Default model                          | Job                                                                                                                                                                                                                                     |
+| ------------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Planner      | GPT-6.2 Astra, high effort             | Reads the issue and the code, writes the plan, the acceptance criteria, and how each one will be proven. Asks the author a question when the issue can't be built as written.                                                           |
+| Implementer  | Claude Opus 5.5, medium effort         | Writes the code and the e2e tests, runs them, and saves screenshots and recordings as proof.                                                                                                                                            |
+| Reviewer     | Gemini 4 Neon (Vertex AI), high effort | A separate agent in a fresh sandbox. Re-runs every static check and the whole e2e suite with `--no-cache`, audits the generated tests, runs `e2e explore --changed-since` to try to break the change, and approves or requests changes. |
+| Merger       | Claude Opus 5.5, medium effort         | Lands the exact commit the reviewer approved, once CI is green. Resolves merge conflicts, which sends the change back to review.                                                                                                        |
+| e2e verifier | GPT-6 Luna, high reasoning             | Runs every `agent.act` and `agent.assert` step in the e2e tests in a real browser.                                                                                                                                                      |
 
-- **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed e2e test and at least one screenshot or recording before it opens a pull request. The merger's `merge_pull_request` tool refuses any commit except the one the reviewer approved, and waits for CI.
+- **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed e2e test and at least one screenshot or recording before it opens a pull request. The reviewer re-runs the full suite with `--no-cache`, audits the generated tests, and probes the diff with `e2e explore --changed-since`. The merger's `merge_pull_request` tool refuses any commit except the one the reviewer approved, and waits for pending or configured `requiredChecks` CI checks.
 - **Review loop.** When the reviewer requests changes, the factory sends its summary, every check with its result, and every finding (severity, `path:line`, body) to the implementer's own session ([`fix-review.md`](factory/prompts/implementer/fix-review.md)), runs the checks again, and starts a new review round. Retry limits live in [`factory.config.ts`](factory.config.ts).
 - **Claude Agent SDK on the host, Claude Code in E2B.** Each agent is a `query()` from `@anthropic-ai/claude-agent-sdk` whose Claude Code process runs inside an [E2B](https://e2b.dev) sandbox, while the SDK, the traces, and the tools that hold credentials stay on the host ([`factory/src/sandbox.ts`](factory/src/sandbox.ts)). The planner and implementer share a workspace sandbox; each review round and the merge get a fresh clone in a new one. e2e tests lease Chromium from E2B with [`e2bBrowsers()`](https://docs.e2b.dev/agents/e2e).
 - **Any model, through the AI Gateway.** A `provider/model` ID (such as `openai/gpt-6.2-astra`) runs Claude Code against the Vercel AI Gateway's `/claude-code` endpoint with `AI_GATEWAY_API_KEY`, even when `ANTHROPIC_API_KEY` is set; `providerOptions` such as `gateway: { only: [vertex] }` pin the provider. Claude model IDs such as `claude-opus-5-5` keep the direct Anthropic path. Claude Code prices tokens from its own table, so the cost (and `maxBudgetUsd`) shown for non-Claude agents may be zero or wrong ([`factory/src/agent.ts`](factory/src/agent.ts)).
@@ -110,7 +110,7 @@ pnpm factory doctor         # check keys, prompts, the repository, and the templ
 ### Run it from GitHub (recommended)
 
 1. Add `ANTHROPIC_API_KEY`, `AI_GATEWAY_API_KEY`, and `E2B_API_KEY` as repository secrets.
-2. Optional: add `FACTORY_GITHUB_TOKEN`, a fine-grained token or GitHub App token. Pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so without it CI doesn't run on factory pull requests and the merger relies on the reviewer's own verification.
+2. Optional: add `FACTORY_GITHUB_TOKEN`, a fine-grained token or GitHub App token, and list the workflow's job names in `limits.requiredChecks` in [`factory.config.ts`](factory.config.ts). Pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so without it CI doesn't run on factory pull requests and the merger relies on the reviewer's own verification.
 3. Write an issue and add the `factory` label. [`.github/workflows/factory.yml`](.github/workflows/factory.yml) does the rest and uploads the trace as an artifact.
 
 ### Run it locally
@@ -147,6 +147,7 @@ To run the suite the way the agents do, with the app in an E2B workspace sandbox
 | `pnpm typecheck`           | Type-check with tsc                                               |
 | `pnpm check`               | Run lint, format check, and typecheck                             |
 | `pnpm test:e2e`            | Run the e2e tests                                                 |
+| `pnpm test:e2e:explore`    | Explore the app with an e2e agent to hunt for bugs                |
 | `pnpm factory run <issue>` | Plan, implement, review, and merge one issue                      |
 | `pnpm factory watch`       | Pick up open issues labeled `factory`, one at a time              |
 | `pnpm factory traces`      | Browse the traces of every run on port 4400                       |

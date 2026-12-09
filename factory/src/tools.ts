@@ -1,10 +1,30 @@
 import { createSdkMcpServer, tool, type McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { FactoryConfig } from './config.ts';
-import { sleep, type GitHub } from './github.ts';
+import { sleep, type CheckSummary, type GitHub } from './github.ts';
 import type { Workspace } from './sandbox.ts';
 
 export type MergeState = { pushedSha?: string; mergedSha?: string };
+
+export type CheckGateResult =
+  | { status: 'ready' }
+  | { status: 'failed'; message: string }
+  | { status: 'waiting'; message: string };
+
+/** Evaluates GitHub check status against optional required check names before merging. */
+export function evaluateMergeChecks(checks: CheckSummary, requiredChecks: readonly string[] = []): CheckGateResult {
+  if (checks.failed.length > 0) {
+    return { status: 'failed', message: `Refused: failing checks: ${checks.failed.join(', ')}.` };
+  }
+  const missing = requiredChecks.filter((name) => !checks.passed.includes(name));
+  if (checks.pending.length > 0 || missing.length > 0) {
+    const reasons: string[] = [];
+    if (checks.pending.length > 0) reasons.push(`checks still pending: ${checks.pending.join(', ')}`);
+    if (missing.length > 0) reasons.push(`required checks not yet passed: ${missing.join(', ')}`);
+    return { status: 'waiting', message: `Refused: ${reasons.join('; ')}.` };
+  }
+  return { status: 'ready' };
+}
 
 function text(value: unknown) {
   return {
@@ -77,9 +97,10 @@ export function mergerTools(options: {
         if (pull.mergeable === false)
           return text(`Refused: GitHub reports the pull request as ${pull.mergeable_state}.`);
         const checks = await github.checks(pull.head.sha);
-        if (checks.failed.length > 0) return text(`Refused: failing checks: ${checks.failed.join(', ')}.`);
-        if (checks.pending.length > 0) {
-          if (Date.now() > deadline) return text(`Refused: checks still pending: ${checks.pending.join(', ')}.`);
+        const gate = evaluateMergeChecks(checks, config.limits.requiredChecks);
+        if (gate.status === 'failed') return text(gate.message);
+        if (gate.status === 'waiting') {
+          if (Date.now() > deadline) return text(gate.message);
           await sleep(20_000);
           continue;
         }

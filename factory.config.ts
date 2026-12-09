@@ -16,6 +16,7 @@ export default defineFactoryConfig({
   },
   e2e: {
     command: 'pnpm test:e2e',
+    exploreCommand: 'pnpm test:e2e:explore',
     browsers: 'e2b',
     appPort: 5173,
   },
@@ -23,6 +24,8 @@ export default defineFactoryConfig({
     checkAttempts: 3,
     reviewRounds: 3,
     ciWaitMs: 15 * 60 * 1000,
+    // Set to ['Lint, format, typecheck', 'e2e'] once FACTORY_GITHUB_TOKEN is configured so CI runs on factory PRs.
+    requiredChecks: [],
   },
   git: {
     branchPrefix: 'factory/',

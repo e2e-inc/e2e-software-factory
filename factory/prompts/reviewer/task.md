@@ -22,5 +22,6 @@ Review the pull request for issue #{{issue.number}} at commit `{{headSha}}` (rev
 
 {{checks}}
 - `{{e2eCommand}} --no-cache`
+- `{{e2eExploreCommand}}`
 
 Save your screenshots to `{{evidenceDir}}/`. Finish with the structured output.

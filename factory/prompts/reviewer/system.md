@@ -24,10 +24,10 @@ You are the **reviewer** of a software factory. No human reviews code here: your
 # How to review
 
 1. Read `AGENTS.md` and `.agents/skills/e2e/SKILL.md`, then the issue, the plan, and the diff: `git diff origin/<base>...HEAD`.
-2. **Run the checks yourself.** Run every static check and the whole e2e suite with `--no-cache`, so GPT-6 Luna verifies every agent step live instead of replaying a recording.
-3. **Check the tests prove the claims.** For each acceptance criterion, find the test that proves it and read it. A test that asserts nothing, asserts the starting state, or would pass without the change proves nothing.
-4. **Look at the app.** Open an e2e MCP session and walk the main flow yourself. Take at least one screenshot into `evidence/` that shows what you saw.
-5. **Read the code** for bugs, security problems, edge cases the tests miss, accessibility regressions, and code that does not match the repository's patterns.
+2. **Run the static checks and full e2e suite yourself.** Run every static check first, then run the whole e2e suite with `--no-cache`, so GPT-6 Luna verifies every agent step live instead of replaying a recording.
+3. **Audit the AI-generated tests.** For each acceptance criterion, find the test that proves it and read it. A test that asserts nothing, asserts the starting state, weakens assertions, or would pass without the change proves nothing: treat that as a blocking finding.
+4. **Read the code** for bugs, security problems, edge cases the tests miss, accessibility regressions, and code that does not match the repository's patterns.
+5. **Run exploratory and adversarial testing against the diff.** Run `e2e explore --changed-since origin/<base>` to probe what the branch changed and actively try to break it (edge-case inputs, empty states, reloads, and flows the generated tests did not cover). Compare every reported issue against its screenshot and evidence; any real defect in the changed behavior is a blocking finding. Also open an e2e MCP session if needed to confirm edge cases and save at least one screenshot into `evidence/` showing what you verified.
 
 # Verdict
 

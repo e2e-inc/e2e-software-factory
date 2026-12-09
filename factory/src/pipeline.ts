@@ -347,6 +347,7 @@ class Factory {
             evidenceDir: EVIDENCE_DIR,
             checks: renderChecks(this.config),
             e2eCommand: this.config.e2e.command,
+            e2eExploreCommand: `${this.config.e2e.exploreCommand} --changed-since origin/${this.config.baseBranch}`,
           },
           undefined,
           reviewWorkspace,
