@@ -51,11 +51,7 @@ export async function runIssue(options: {
   const factory = new Factory(config, github, issue, trace);
 
   try {
-    await factory.run();
-    trace.finish('passed');
-  } catch (error) {
-    trace.finish('failed');
-    await factory.fail(error as Error);
+    await factory.attempt(() => factory.run());
   } finally {
     await factory.cleanup();
     telemetry.endRun(trace.data.status);
@@ -65,7 +61,10 @@ export async function runIssue(options: {
   return trace;
 }
 
-class Factory {
+/** What a test hands the factory in place of the stages that ran before the one it exercises. */
+export type FactoryState = { workspace?: Workspace; plan?: Plan; implementation?: Implementation };
+
+export class Factory {
   private readonly config: FactoryConfig;
   private readonly github: GitHub;
   private readonly issue: Issue;
@@ -79,13 +78,28 @@ class Factory {
   private implementerSession: string | undefined;
   private pullNumber: number | undefined;
 
-  constructor(config: FactoryConfig, github: GitHub, issue: Issue, trace: RunTrace) {
+  constructor(config: FactoryConfig, github: GitHub, issue: Issue, trace: RunTrace, state: FactoryState = {}) {
     this.config = config;
     this.github = github;
     this.issue = issue;
     this.trace = trace;
     this.branch = `${config.git.branchPrefix}${issue.number}-${slug(issue.title)}`;
     this.status = new StatusComment(github, issue.number, trace);
+    this.workspace = state.workspace;
+    if (state.workspace) this.workspaces.push(state.workspace);
+    this.plan = state.plan;
+    this.implementation = state.implementation;
+  }
+
+  /** Runs `step` and finishes the trace. A failure blocks the issue and shows the reason on its status comment. */
+  async attempt(step: () => Promise<void>): Promise<void> {
+    try {
+      await step();
+      this.trace.finish('passed');
+    } catch (error) {
+      this.trace.finish('failed');
+      await this.fail(error as Error);
+    }
   }
 
   async run(): Promise<void> {
@@ -281,16 +295,32 @@ class Factory {
   }
 
   /** Commits, pushes, uploads the evidence, and opens or updates the pull request. */
-  private async publish(): Promise<void> {
-    const workspace = this.workspace!;
+  async publish(): Promise<void> {
     const stage = this.trace.stage('publish');
+    try {
+      await this.pushAndOpenPullRequest(stage);
+    } catch (error) {
+      // End the stage before the run stops, so the trace and the status comment don't show it as running.
+      stage.end('failed', { error: (error as Error).message });
+      throw error;
+    }
+  }
+
+  private async pushAndOpenPullRequest(stage: StageTrace): Promise<void> {
+    const workspace = this.workspace!;
     await workspace.execOrThrow('git add -A');
     const staged = await workspace.exec('git diff --cached --quiet');
     if (staged.exitCode !== 0) {
       const message = `${this.plan!.title}\n\nPart of #${this.issue.number}. Written by the e2e software factory.`;
       await workspace.execOrThrow(`git commit -q -m ${shellQuote(message)}`);
     }
-    await workspace.gitRemote(`push --force origin HEAD:refs/heads/${shellQuote(this.branch)}`);
+    try {
+      await workspace.gitRemote(`push --force origin HEAD:refs/heads/${shellQuote(this.branch)}`);
+    } catch (error) {
+      const refusal = workflowPushRefusal((error as Error).message, this.issue.number, this.config.baseBranch);
+      if (refusal) throw new StopRun(refusal, this.config.labels.blocked);
+      throw error;
+    }
     const sha = (await workspace.execOrThrow('git rev-parse HEAD')).trim();
 
     const evidence = await this.uploadEvidence(workspace, this.implementation!.evidence, 'implementer', stage);
@@ -599,6 +629,24 @@ class StatusComment {
       console.warn(`Could not update the status comment: ${(error as Error).message}`);
     }
   }
+}
+
+/**
+ * GitHub refuses a push that creates or updates a file under `.github/workflows/` unless the
+ * token may write workflows. Turns that refusal, from the already-redacted git error, into
+ * instructions for the operator. Returns undefined for every other failure.
+ */
+export function workflowPushRefusal(gitError: string, issueNumber: number, baseBranch: string): string | undefined {
+  const refusal =
+    /refusing to allow an? .+? to create or update workflow `([^`]+)` without `workflows?` (?:permission|scope)/;
+  const line = gitError.split('\n').find((text) => refusal.test(text));
+  const path = line && refusal.exec(line)?.[1];
+  if (!line || !path) return undefined;
+  return [
+    `GitHub refused to push \`${path}\`: the factory's GitHub token lacks Workflows write permission, which changing a workflow file requires.`,
+    `To retry, a repository administrator sets the \`FACTORY_GITHUB_TOKEN\` secret to a fine-grained token or GitHub App token with Workflows: write in addition to the factory's other permissions, then starts a fresh Factory workflow run on \`${baseBranch}\` for issue ${issueNumber} (or runs \`pnpm factory run ${issueNumber}\` with that token). The new run plans and implements the issue again; it does not resume this push.`,
+    `GitHub said: ${line.trim()}`,
+  ].join('\n');
 }
 
 function slug(text: string): string {

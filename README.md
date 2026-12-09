@@ -114,6 +114,13 @@ pnpm factory doctor         # check keys, prompts, the repository, and the templ
 2. Optional: add `FACTORY_GITHUB_TOKEN`, a fine-grained token or GitHub App token. Pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so without it CI doesn't run on factory pull requests and the merger relies on the reviewer's own verification. With the token set, also list the CI job names in `limits.requiredChecks` in [`factory.config.ts`](factory.config.ts), such as `['Lint, format, typecheck', 'e2e']`: the merger then waits until every listed check has appeared and passed, instead of merging while no check has reported yet. The default `[]` merges once nothing is pending or failing, even when no check ran; a listed name that never reports (no CI-triggering token, or a workflow name instead of the job name) makes the merge time out after `ciWaitMs`.
 3. Write an issue and add the `factory` label. [`.github/workflows/factory.yml`](.github/workflows/factory.yml) does the rest and uploads the trace as an artifact.
 
+#### When GitHub refuses a workflow change
+
+GitHub rejects a push that creates or updates a file under `.github/workflows/` unless the token may write workflows. The factory then stops before opening a pull request, labels the issue `factory:blocked`, and its status comment names the refused file. `contents: write` or `actions: write` on the built-in `GITHUB_TOKEN` is no substitute. To recover:
+
+1. A repository administrator sets or replaces the `FACTORY_GITHUB_TOKEN` repository secret with a repository-scoped fine-grained personal access token or GitHub App installation token that has Workflows write permission in addition to contents, issues, and pull requests write.
+2. Start a fresh run: dispatch the Factory workflow on `main` with the issue number (for example `9`), or run `pnpm factory run 9` locally with that token as `FACTORY_GITHUB_TOKEN`. The new run plans and implements the issue again; re-running the old workflow run may use an older revision and does not resume the rejected push.
+
 ### Run it locally
 
 ```bash

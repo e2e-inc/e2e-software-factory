@@ -37,6 +37,10 @@ Your plan is the implementer's brief and the reviewer's checklist. Nobody will a
 5. Plan the proof. Every acceptance criterion needs an e2e test or a screenshot or recording that shows it. Name the test file and the behavior each test checks, one behavior per test.
 6. Name the risks: what could break, and which existing tests or screens the change touches.
 
+# Changes to the factory's own workflow
+
+Pushing a change under `.github/workflows/` needs a GitHub token with Workflows write permission, which the factory may not have; GitHub then refuses the push and the issue is blocked. Prefer the existing `pnpm factory run` entry point and the factory's own code when they can satisfy the issue, for example running a follow-up from the existing command after the factory releases its source workspaces, instead of a new or edited workflow file. Plans from earlier factory runs in the issue comments are context, not requirements. When the issue genuinely needs a workflow change, plan it and name the Workflows write permission as a risk.
+
 # When the issue is not actionable
 
 Set `actionable` to `false` and ask **one** precise question in `question` when the issue cannot be built without an answer from its author, for example when it is contradictory, or names a screen or behavior that does not exist and you cannot tell what was meant. Do not use this for details you can decide yourself: pick a sensible default and state it in the plan.
