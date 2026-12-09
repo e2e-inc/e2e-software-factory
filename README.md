@@ -22,15 +22,16 @@ flowchart LR
   merger --> merged[Merged, issue closed]
 ```
 
-| Agent        | Default model                          | Job                                                                                                                                                                           |
-| ------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Planner      | GPT-6.2 Astra, high effort             | Reads the issue and the code, writes the plan, the acceptance criteria, and how each one will be proven. Asks the author a question when the issue can't be built as written. |
-| Implementer  | Claude Opus 5.5, medium effort         | Writes the code and the e2e tests, runs them, and saves screenshots and recordings as proof.                                                                                  |
-| Reviewer     | Gemini 4 Neon (Vertex AI), high effort | A separate agent in a fresh sandbox. Re-runs every check and the whole e2e suite with `--no-cache`, walks the app itself, and approves or requests changes.                   |
-| Merger       | Claude Opus 5.5, medium effort         | Lands the exact commit the reviewer approved, once CI is green. Resolves merge conflicts, which sends the change back to review.                                              |
-| e2e verifier | GPT-6 Luna, high reasoning             | Runs every `agent.act` and `agent.assert` step in the e2e tests in a real browser.                                                                                            |
+| Agent        | Default model                          | Job                                                                                                                                                                                                                                                                                    |
+| ------------ | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Planner      | GPT-6.2 Astra, high effort             | Reads the issue and the code, writes the plan, the acceptance criteria, and how each one will be proven. Asks the author a question when the issue can't be built as written.                                                                                                          |
+| Implementer  | Claude Opus 5.5, medium effort         | Writes the code and the e2e tests, runs them, and saves screenshots and recordings as proof.                                                                                                                                                                                           |
+| Reviewer     | Gemini 4 Neon (Vertex AI), high effort | A separate agent in a fresh sandbox. Re-runs every check and the whole e2e suite with `--no-cache`, audits the tests against each acceptance criterion, reviews the diff, then runs `e2e explore --changed-since origin/<base>` to probe the change, and approves or requests changes. |
+| Merger       | Claude Opus 5.5, medium effort         | Lands the exact commit the reviewer approved, once CI is green. Resolves merge conflicts, which sends the change back to review.                                                                                                                                                       |
+| e2e verifier | GPT-6 Luna, high reasoning             | Runs every `agent.act` and `agent.assert` step in the e2e tests in a real browser.                                                                                                                                                                                                     |
 
-- **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed e2e test and at least one screenshot or recording before it opens a pull request. The merger's `merge_pull_request` tool refuses any commit except the one the reviewer approved, and waits for CI.
+- **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed e2e test and at least one screenshot or recording before it opens a pull request. The merger's `merge_pull_request` tool refuses any commit except the one the reviewer approved, refuses on any failed check, and waits for pending checks and for every name in `limits.requiredChecks`.
+- **Adversarial review.** After the checks, the reviewer treats tests that assert nothing, assert only the starting state, or would pass without the change as blocking. Then it runs `pnpm test:e2e:explore --changed-since origin/<base>` (the `e2e.exploreCommand` in [`factory.config.ts`](factory.config.ts)), which drives the app through what the branch changed: edge inputs, empty states, reloads, and flows the tests missed. A confirmed defect in the changed behavior blocks the merge.
 - **Review loop.** When the reviewer requests changes, the factory sends its summary, every check with its result, and every finding (severity, `path:line`, body) to the implementer's own session ([`fix-review.md`](factory/prompts/implementer/fix-review.md)), runs the checks again, and starts a new review round. Retry limits live in [`factory.config.ts`](factory.config.ts).
 - **Claude Agent SDK on the host, Claude Code in E2B.** Each agent is a `query()` from `@anthropic-ai/claude-agent-sdk` whose Claude Code process runs inside an [E2B](https://e2b.dev) sandbox, while the SDK, the traces, and the tools that hold credentials stay on the host ([`factory/src/sandbox.ts`](factory/src/sandbox.ts)). The planner and implementer share a workspace sandbox; each review round and the merge get a fresh clone in a new one. e2e tests lease Chromium from E2B with [`e2bBrowsers()`](https://docs.e2b.dev/agents/e2e).
 - **Any model, through the AI Gateway.** A `provider/model` ID (such as `openai/gpt-6.2-astra`) runs Claude Code against the Vercel AI Gateway's `/claude-code` endpoint with `AI_GATEWAY_API_KEY`, even when `ANTHROPIC_API_KEY` is set; `providerOptions` such as `gateway: { only: [vertex] }` pin the provider. Claude model IDs such as `claude-opus-5-5` keep the direct Anthropic path. Claude Code prices tokens from its own table, so the cost (and `maxBudgetUsd`) shown for non-Claude agents may be zero or wrong ([`factory/src/agent.ts`](factory/src/agent.ts)).
@@ -110,7 +111,7 @@ pnpm factory doctor         # check keys, prompts, the repository, and the templ
 ### Run it from GitHub (recommended)
 
 1. Add `ANTHROPIC_API_KEY`, `AI_GATEWAY_API_KEY`, and `E2B_API_KEY` as repository secrets.
-2. Optional: add `FACTORY_GITHUB_TOKEN`, a fine-grained token or GitHub App token. Pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so without it CI doesn't run on factory pull requests and the merger relies on the reviewer's own verification.
+2. Optional: add `FACTORY_GITHUB_TOKEN`, a fine-grained token or GitHub App token. Pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so without it CI doesn't run on factory pull requests and the merger relies on the reviewer's own verification. With the token set, also list the CI job names in `limits.requiredChecks` in [`factory.config.ts`](factory.config.ts), such as `['Lint, format, typecheck', 'e2e']`: the merger then waits until every listed check has appeared and passed, instead of merging while no check has reported yet. The default `[]` merges once nothing is pending or failing, even when no check ran; a listed name that never reports (no CI-triggering token, or a workflow name instead of the job name) makes the merge time out after `ciWaitMs`.
 3. Write an issue and add the `factory` label. [`.github/workflows/factory.yml`](.github/workflows/factory.yml) does the rest and uploads the trace as an artifact.
 
 ### Run it locally
@@ -123,7 +124,7 @@ pnpm factory traces     # browse the traces
 
 ## End-to-end tests
 
-The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that GPT-6 Luna runs, and check the result with exact locators. [`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts) checks the factory's own agent settings and model routing without a browser, and [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
+The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that GPT-6 Luna runs, and check the result with exact locators. [`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts) checks the factory's own agent settings, model routing, reviewer task, and merge gate without a browser, and [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
 
 Locally, Chromium runs on your machine. Install it once (add `--with-deps` on a bare Linux machine), then run the suite:
 
@@ -134,25 +135,28 @@ pnpm test:e2e
 
 [`e2e.config.ts`](e2e.config.ts) starts the Vite dev server itself, so there's nothing else to start. Agent steps need `AI_GATEWAY_API_KEY` in `.env`. Run one test with `pnpm test:e2e tests/<file>.e2e.ts:<line>`, and add `--no-cache` to make GPT-6 Luna run every agent step live instead of replaying the cache.
 
+To explore what your branch changed instead of running a test file, run `pnpm test:e2e:explore --changed-since origin/main`: GPT-6 Luna plans and drives flows through the change and reports each defect with a screenshot. The reviewer runs the same command against the pull request's base branch.
+
 To run the suite the way the agents do, with the app in an E2B workspace sandbox and Chromium in its own E2B sandbox, run `pnpm factory smoke`. It needs `E2B_API_KEY` and the templates from `pnpm factory template`.
 
 ## Scripts
 
-| Command                    | Description                                                       |
-| -------------------------- | ----------------------------------------------------------------- |
-| `pnpm dev`                 | Start the todo app's dev server on port 5173                      |
-| `pnpm build`               | Build the todo app for production                                 |
-| `pnpm lint`                | Lint with oxlint                                                  |
-| `pnpm fmt`                 | Format with oxfmt (`pnpm fmt:check` to check only)                |
-| `pnpm typecheck`           | Type-check with tsc                                               |
-| `pnpm check`               | Run lint, format check, and typecheck                             |
-| `pnpm test:e2e`            | Run the e2e tests                                                 |
-| `pnpm factory run <issue>` | Plan, implement, review, and merge one issue                      |
-| `pnpm factory watch`       | Pick up open issues labeled `factory`, one at a time              |
-| `pnpm factory traces`      | Browse the traces of every run on port 4400                       |
-| `pnpm factory template`    | Build the E2B templates (workspace, chromium, or both)            |
-| `pnpm factory doctor`      | Check keys, prompts, the repository, and the E2B templates        |
-| `pnpm factory smoke`       | Run this checkout's e2e suite in an E2B sandbox, as the agents do |
+| Command                    | Description                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `pnpm dev`                 | Start the todo app's dev server on port 5173                                              |
+| `pnpm build`               | Build the todo app for production                                                         |
+| `pnpm lint`                | Lint with oxlint                                                                          |
+| `pnpm fmt`                 | Format with oxfmt (`pnpm fmt:check` to check only)                                        |
+| `pnpm typecheck`           | Type-check with tsc                                                                       |
+| `pnpm check`               | Run lint, format check, and typecheck                                                     |
+| `pnpm test:e2e`            | Run the e2e tests                                                                         |
+| `pnpm test:e2e:explore`    | Explore the app for bugs; add `--changed-since origin/main` to focus on a branch's change |
+| `pnpm factory run <issue>` | Plan, implement, review, and merge one issue                                              |
+| `pnpm factory watch`       | Pick up open issues labeled `factory`, one at a time                                      |
+| `pnpm factory traces`      | Browse the traces of every run on port 4400                                               |
+| `pnpm factory template`    | Build the E2B templates (workspace, chromium, or both)                                    |
+| `pnpm factory doctor`      | Check keys, prompts, the repository, and the E2B templates                                |
+| `pnpm factory smoke`       | Run this checkout's e2e suite in an E2B sandbox, as the agents do                         |
 
 <a href="https://e2e.com">
   <picture>

@@ -24,6 +24,8 @@ export type FactoryConfig = {
   e2e: {
     /** Runs the e2e suite inside the sandbox. */
     command: string;
+    /** Runs `e2e explore`; the reviewer adds `--changed-since origin/<baseBranch>`. */
+    exploreCommand: string;
     /** `e2b` leases Chromium sandboxes through e2bBrowsers(); `local` uses the Chromium in the workspace. */
     browsers: 'e2b' | 'local';
     /** Port the app's dev server listens on inside the workspace sandbox. */
@@ -36,6 +38,11 @@ export type FactoryConfig = {
     reviewRounds: number;
     /** How long the merger waits for pending CI checks, in ms. */
     ciWaitMs: number;
+    /**
+     * CI check names (check-run names or status contexts) that must appear and pass before a merge.
+     * Omitted or empty: merge once nothing is pending or failing, even if no check ran.
+     */
+    requiredChecks?: string[];
   };
   git: {
     branchPrefix: string;

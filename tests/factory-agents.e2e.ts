@@ -1,8 +1,12 @@
 import { test as base, expect } from 'e2e';
 import { agentAuthEnv, claudeAuthEnv } from '../factory/src/agent.ts';
-import { renderReview } from '../factory/src/pipeline.ts';
+import type { FactoryConfig } from '../factory/src/config.ts';
+import type { CheckSummary, PullRequest } from '../factory/src/github.ts';
+import { renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
 import type { Review } from '../factory/src/schemas.ts';
+import { mergeWhenReady, type MergeState } from '../factory/src/tools.ts';
+import factoryConfig from '../factory.config.ts';
 
 const authKeys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'AI_GATEWAY_API_KEY'] as const;
 type AuthKey = (typeof authKeys)[number];
@@ -136,5 +140,191 @@ test.describe('factory agents', { tags: ['factory'] }, () => {
     expect(task).toContain('❌ **pnpm test:e2e --no-cache**: remaining.e2e.ts failed');
     expect(task).toContain('**blocking** `src/main.ts:12`: Recount after a todo is deleted.');
     expect(task).toContain('**suggestion**: Name the status region.');
+  });
+});
+
+test.describe('reviewer task', { tags: ['factory'] }, () => {
+  const config: FactoryConfig = {
+    ...factoryConfig,
+    baseBranch: 'release/2.x',
+    checks: { lint: 'pnpm lint:strict', types: 'pnpm types' },
+    e2e: { ...factoryConfig.e2e, command: 'pnpm suite', exploreCommand: 'pnpm probe:changed' },
+  };
+
+  test('renders the checks, the uncached suite, and explore scoped to the actual base branch', () => {
+    const task = renderTask('reviewer', 'task', {
+      issue: { number: 42, title: 'Add a filter', body: 'Filter the todos.' },
+      plan: 'The plan.',
+      implementation: { summary: 'Added a filter.' },
+      baseBranch: config.baseBranch,
+      headSha: 'abc1234',
+      round: 1,
+      previousReview: '(this is the first review)',
+      evidenceDir: 'evidence',
+      ...reviewerCommands(config),
+    });
+    const suite = task.indexOf('`pnpm suite --no-cache`');
+    const explore = task.indexOf('`pnpm probe:changed --changed-since origin/release/2.x`');
+
+    expect(task).toContain('- `pnpm lint:strict`\n- `pnpm types`');
+    expect(suite).toBeGreaterThan(-1);
+    expect(explore).toBeGreaterThan(suite);
+    expect(task).not.toContain('origin/main');
+  });
+
+  test('the default config explores with pnpm test:e2e:explore against origin/main', () => {
+    const commands = reviewerCommands(factoryConfig);
+
+    expect(commands.e2eCommand).toBe('pnpm test:e2e');
+    expect(commands.e2eExploreCommand).toBe('pnpm test:e2e:explore --changed-since origin/main');
+  });
+
+  test('reviewer instructions audit proof, review the diff, then explore adversarially', () => {
+    const system = loadAgentPrompt('reviewer').system;
+    const step = (title: string) => system.indexOf(`**${title}`);
+
+    expect(step('Run the checks yourself.')).toBeGreaterThan(-1);
+    expect(step('Audit the tests against every acceptance criterion.')).toBeGreaterThan(
+      step('Run the checks yourself.'),
+    );
+    expect(step('Review the diff')).toBeGreaterThan(step('Audit the tests against every acceptance criterion.'));
+    expect(step('Explore what changed, adversarially.')).toBeGreaterThan(step('Review the diff'));
+    expect(system).toContain('Missing or ineffective proof is **blocking**');
+    expect(system).toContain('asserts nothing, asserts only the starting state, or would also pass on the base branch');
+    expect(system).toContain('e2e explore --changed-since origin/<base>');
+    expect(system).toContain('edge inputs, empty states, reloads, and flows the tests missed');
+    expect(system).toContain('A confirmed defect in the changed behavior is **blocking**');
+    expect(system).toContain('reproduction steps and the evidence');
+    expect(system).toContain('not a blocker by itself');
+  });
+});
+
+type Poll = { head?: string; checks: Partial<CheckSummary> };
+
+/** A GitHub stand-in that answers each poll with the next scripted snapshot (the last one repeats) and logs merges. */
+function scriptedGitHub(polls: Poll[]) {
+  let index = -1;
+  const merges: { number: number; sha: string; title: string }[] = [];
+  const current = () => polls[Math.min(index, polls.length - 1)]!;
+  const github = {
+    async getPullRequest(number: number) {
+      index++;
+      return {
+        number,
+        state: 'open',
+        merged: false,
+        mergeable: true,
+        mergeable_state: 'clean',
+        head: { ref: 'factory/42-filter', sha: current().head ?? approvedSha },
+      } as PullRequest;
+    },
+    async checks(): Promise<CheckSummary> {
+      const { pending = [], failed = [], passed = [] } = current().checks;
+      return { total: pending.length + failed.length + passed.length, pending, failed, passed };
+    },
+    async mergePullRequest(number: number, sha: string, title: string) {
+      merges.push({ number, sha, title });
+      return { sha: 'merged-sha' };
+    },
+  };
+  return { github, merges, polls: () => index + 1 };
+}
+
+const approvedSha = 'approved-sha';
+const required = ['Lint, format, typecheck', 'e2e'];
+
+/** Runs the real merge gate against scripted polls, with a clock that the 20-second wait advances. */
+async function merge(polls: Poll[], requiredChecks: string[] | undefined, ciWaitMs = 60_000) {
+  const { github, merges, polls: pollCount } = scriptedGitHub(polls);
+  let clock = 0;
+  const state: MergeState = {};
+  const result = await mergeWhenReady({
+    github,
+    pullNumber: 42,
+    approvedSha,
+    title: 'Add a filter',
+    reason: 'approved and green',
+    requiredChecks,
+    ciWaitMs,
+    state,
+    now: () => clock,
+    wait: async (ms) => {
+      clock += ms;
+    },
+  });
+  return { result, merges, polls: pollCount(), state };
+}
+
+test.describe('merge gate', { tags: ['factory'] }, () => {
+  test('waits for every required check before merging the approved commit once', async () => {
+    const { result, merges, polls, state } = await merge(
+      [
+        { checks: {} },
+        { checks: { passed: ['CodeQL'] } },
+        { checks: { passed: ['CodeQL', 'Lint, format, typecheck'], pending: ['e2e'] } },
+        { checks: { passed: ['CodeQL', 'Lint, format, typecheck', 'e2e'] } },
+      ],
+      required,
+    );
+
+    expect(polls).toBe(4);
+    expect(merges).toEqual([{ number: 42, sha: approvedSha, title: 'Add a filter (#42)' }]);
+    expect(state.mergedSha).toBe('merged-sha');
+    expect(result).toContain('Merged as merged-sha');
+  });
+
+  test('refuses on a failed check that is not in the required list', async () => {
+    const { result, merges } = await merge([{ checks: { passed: required, failed: ['CodeQL (failure)'] } }], required);
+
+    expect(merges).toEqual([]);
+    expect(result).toBe('Refused: failing checks: CodeQL (failure).');
+  });
+
+  test('refuses by name when a required check never appears before the deadline', async () => {
+    const { result, merges, polls } = await merge([{ checks: { passed: ['Lint, format, typecheck'] } }], required);
+
+    expect(merges).toEqual([]);
+    expect(polls).toBeGreaterThan(1);
+    expect(result).toBe('Refused: required checks never reported: e2e.');
+  });
+
+  test('does not treat a check name containing a comma as two required names', async () => {
+    const { result, merges } = await merge([{ checks: { passed: ['Lint', 'format', 'typecheck', 'e2e'] } }], required);
+
+    expect(merges).toEqual([]);
+    expect(result).toBe('Refused: required checks never reported: Lint, format, typecheck.');
+  });
+
+  test('refuses by name when a required check stays pending past the deadline', async () => {
+    const { result, merges } = await merge(
+      [{ checks: { passed: ['Lint, format, typecheck'], pending: ['e2e'] } }],
+      required,
+    );
+
+    expect(merges).toEqual([]);
+    expect(result).toBe('Refused: checks still pending: e2e.');
+  });
+
+  test('refuses when the head changes while it waits for checks', async () => {
+    const { result, merges, polls } = await merge(
+      [{ checks: { passed: ['Lint, format, typecheck'] } }, { head: 'pushed-sha', checks: { passed: required } }],
+      required,
+    );
+
+    expect(polls).toBe(2);
+    expect(merges).toEqual([]);
+    expect(result).toBe(`Refused: head pushed-sha is not the approved commit ${approvedSha}.`);
+  });
+
+  test('merges with zero checks when requiredChecks is omitted', async () => {
+    const { merges } = await merge([{ checks: {} }], undefined);
+
+    expect(merges).toEqual([{ number: 42, sha: approvedSha, title: 'Add a filter (#42)' }]);
+  });
+
+  test('merges with zero checks when requiredChecks is empty', async () => {
+    const { merges } = await merge([{ checks: {} }], []);
+
+    expect(merges).toEqual([{ number: 42, sha: approvedSha, title: 'Add a filter (#42)' }]);
   });
 });

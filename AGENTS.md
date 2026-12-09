@@ -22,6 +22,7 @@ A small Vite + TypeScript todo app.
 | Typecheck         | `pnpm typecheck`                                                          |
 | All static checks | `pnpm check`                                                              |
 | e2e tests         | `pnpm test:e2e`, one test with `pnpm test:e2e tests/<file>.e2e.ts:<line>` |
+| e2e explore       | `pnpm test:e2e:explore --changed-since origin/main`                       |
 
 Every change must pass `pnpm check` and `pnpm test:e2e`.
 
@@ -42,3 +43,6 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 ## The factory itself
 
 `factory/` holds the harness: prompts in `factory/prompts/`, code in `factory/src/`. Change it only when an issue asks for a change to the factory.
+
+- The reviewer runs the static checks and `pnpm test:e2e --no-cache`, audits the tests against each acceptance criterion, reviews the diff, then runs `pnpm test:e2e:explore --changed-since origin/<base>` (`e2e.exploreCommand` in `factory.config.ts`). Write tests that would fail without your change: tests that assert nothing or only the starting state block the review.
+- `limits.requiredChecks` in `factory.config.ts` lists CI check names that must appear and pass before `merge_pull_request` merges. The default `[]` merges once nothing is pending or failing, even with zero checks. Set it (for example `['Lint, format, typecheck', 'e2e']`) only when `FACTORY_GITHUB_TOKEN` is configured so CI runs on factory pull requests; otherwise every merge times out.

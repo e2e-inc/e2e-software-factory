@@ -345,8 +345,7 @@ class Factory {
             round,
             previousReview: previous || '(this is the first review)',
             evidenceDir: EVIDENCE_DIR,
-            checks: renderChecks(this.config),
-            e2eCommand: this.config.e2e.command,
+            ...reviewerCommands(this.config),
           },
           undefined,
           reviewWorkspace,
@@ -615,6 +614,22 @@ function slug(text: string): string {
 
 function list(items: string[]): string {
   return items.length ? items.map((item) => `- ${item}`).join('\n') : '- (none)';
+}
+
+/**
+ * The commands the reviewer runs itself: the static checks, the e2e suite, and an
+ * exploration of what the branch changed since the base branch the reviewer fetched.
+ */
+export function reviewerCommands(config: FactoryConfig): {
+  checks: string;
+  e2eCommand: string;
+  e2eExploreCommand: string;
+} {
+  return {
+    checks: renderChecks(config),
+    e2eCommand: config.e2e.command,
+    e2eExploreCommand: `${config.e2e.exploreCommand} --changed-since origin/${config.baseBranch}`,
+  };
 }
 
 function renderChecks(config: FactoryConfig): string {
