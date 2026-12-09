@@ -22,6 +22,27 @@ function targets(markdown: string): string[] {
 const isRelative = (target: string) => !/^[a-z]+:/i.test(target) && !target.startsWith('#');
 const nonEmptyFile = (path: string) => existsSync(new URL(path, root)) && statSync(new URL(path, root)).size > 0;
 
+/** Collapses line wrapping and indentation so license text compares by words. */
+const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** The standard MIT license, with the copyright notice filled in for this repository. */
+const mitLicense = `MIT License
+
+Copyright (c) 2026 e2e-software-factory contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
+
 test.describe('readme', { tags: ['docs'] }, () => {
   test('follows the e2e example outline', () => {
     const headings = [...readme.matchAll(/^(#{1,2}) (.+)$/gm)].map((match) => `${match[1]} ${match[2]}`);
@@ -89,5 +110,13 @@ test.describe('readme', { tags: ['docs'] }, () => {
     expect(footer).toContain('<img src="docs/e2e-logo-black.png" alt="e2e"');
     expect(images).toEqual(['docs/screenshot.png', 'docs/e2e-logo-white.png', 'docs/e2e-logo-black.png']);
     expect(images.filter((image) => !nonEmptyFile(image))).toEqual([]);
+  });
+
+  test('ships the complete MIT license with a filled-in copyright notice at the repository root', () => {
+    const path = new URL('LICENSE', root);
+    const license = existsSync(path) ? readFileSync(path, 'utf8') : '';
+
+    expect(words(license)).toBe(words(mitLicense));
+    expect(license).not.toMatch(/<[^>]+>|\[(?:year|fullname|name)\]/i);
   });
 });
