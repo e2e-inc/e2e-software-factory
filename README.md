@@ -145,7 +145,11 @@ pnpm factory traces     # browse the traces
 
 ## End-to-end tests
 
-The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that GPT-6 Luna runs, and check the result with exact locators. [`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts) checks the factory's own agent settings, model routing, reviewer task, and merge gate without a browser, and [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
+The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count).
+
+By default, GPT-6 Luna drives the page with `agent.act`. On pull requests from forks, [CI](.github/workflows/ci.yml) sets `E2E_FORK_PR=true`. In that mode, [the todo fixture](tests/todo-actions.ts) uses role locators in Chromium without a model key. The tests use the same assertions in every run.
+
+[`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts) checks the factory's own agent settings, model routing, reviewer task, and merge gate without a browser, and [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
 
 Locally, Chromium runs on your machine. Install it once (add `--with-deps` on a bare Linux machine), then run the suite:
 
