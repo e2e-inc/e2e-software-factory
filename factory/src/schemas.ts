@@ -133,7 +133,7 @@ export const reviewSchema = {
     summary: { type: 'string' },
     checks: {
       type: 'array',
-      description: 'Each thing you verified yourself, such as an e2e run or an acceptance criterion.',
+      description: 'Your test audit and any exploration that ran. Explain skipped exploration in the summary.',
       items: {
         type: 'object',
         additionalProperties: false,

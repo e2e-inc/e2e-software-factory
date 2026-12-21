@@ -361,7 +361,9 @@ export class Factory {
       await this.status.update(`Reviewing (round ${round})`);
       try {
         await reviewWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
-        const checks = await this.runReviewChecks(reviewWorkspace, stage, headSha);
+        const { checks, suitePassed } = await this.runReviewChecks(reviewWorkspace, stage, headSha);
+        // Save a failed suite before the reviewer's exploration replaces its report.
+        if (!suitePassed) await this.collectE2eArtifacts(reviewWorkspace, stage, 'suite');
         const { output: report, sessionId } = await this.agent<Review>(
           stage,
           'reviewer',
@@ -436,13 +438,15 @@ export class Factory {
     );
   }
 
-  /** Run on the review clone before the reviewer can change files or replace the suite's report. */
-  private async runReviewChecks(workspace: Workspace, stage: StageTrace, headSha: string): Promise<Review['checks']> {
+  /** Verify the clean pull request commit before the reviewer can edit the checkout. */
+  private async runReviewChecks(workspace: Workspace, stage: StageTrace, headSha: string) {
     const checks: Review['checks'] = [];
     const record = (command: string, exitCode: number) => {
       // Only publish command outcomes. The suite runs with browser and model credentials.
       stage.log(`$ ${command} (exit ${exitCode})`);
-      checks.push({ name: command, passed: exitCode === 0, details: `exit ${exitCode}` });
+      const passed = exitCode === 0;
+      checks.push({ name: command, passed, details: `exit ${exitCode}` });
+      return passed;
     };
     await assertReviewHead(workspace, headSha);
     for (const command of Object.values(this.config.checks)) {
@@ -450,9 +454,9 @@ export class Factory {
       await assertReviewHead(workspace, headSha);
     }
     const suite = await workspace.runE2e();
-    record(suite.command, suite.exitCode);
+    const suitePassed = record(suite.command, suite.exitCode);
     await assertReviewHead(workspace, headSha);
-    return checks;
+    return { checks, suitePassed };
   }
 
   /** Returns true when merged, false when the branch changed and needs another review. */
@@ -539,13 +543,13 @@ export class Factory {
   }
 
   /** Copies the e2e report, traces, and videos of the latest run into the stage's artifacts. */
-  private async collectE2eArtifacts(workspace: Workspace, stage: StageTrace): Promise<void> {
+  private async collectE2eArtifacts(workspace: Workspace, stage: StageTrace, subdir = ''): Promise<void> {
     try {
       const copied = await workspace.download(
         ['.e2e/report.json', '.e2e/results', '.e2e/summary.md'],
-        stage.artifactsDir,
+        join(stage.artifactsDir, subdir),
       );
-      if (copied) stage.addArtifacts([`artifacts/${stage.data.id}/.e2e`]);
+      if (copied) stage.addArtifacts([join('artifacts', stage.data.id, subdir, '.e2e')]);
     } catch (error) {
       stage.log(`Could not copy e2e artifacts: ${(error as Error).message}`);
     }

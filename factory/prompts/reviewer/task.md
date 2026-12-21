@@ -33,6 +33,6 @@ Inspect the suite report in `.e2e/` before exploration replaces it. Do not repea
 3. Probe the change adversarially (edge inputs, empty states, reloads, flows the tests missed):
    - `{{e2eExploreCommand}} --changed-since origin/{{baseBranch}}`
 
-   A confirmed defect in the changed behavior is blocking; include its reproduction steps and evidence. Say whether exploration ran cleanly, was skipped, or was blocked.
+   A confirmed defect in the changed behavior is blocking. Include its reproduction steps and evidence. If explore returns `skipped` because there is no user-visible change, explain the skip in `summary` and omit exploration from `checks`. A blocked or failed run counts as a failed check.
 
 Save your screenshots to `{{evidenceDir}}/`. Finish with the structured output.

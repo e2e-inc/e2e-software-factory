@@ -193,6 +193,8 @@ test.describe('reviewer task', { tags: ['factory'] }, () => {
     expect(system).toContain('A confirmed defect in the changed behavior is **blocking**');
     expect(system).toContain('reproduction steps and the evidence');
     expect(system).toContain('not a blocker by itself');
+    expect(system).toContain('A blocked or failed exploration must have `passed: false`');
+    expect(system).toContain('Return to the reviewed commit before giving your verdict');
   });
 });
 
@@ -425,6 +427,7 @@ async function reviewRun(
     config?: FactoryConfig;
     review?: Partial<Review>;
     checkout?: string;
+    moveDuringReview?: boolean;
     dirtyAfter?: string;
     fail?: string;
     retry?: 'merger' | 'implementer';
@@ -439,6 +442,7 @@ async function reviewRun(
   const tasks: string[] = [];
   const events: string[] = [];
   const suites: unknown[] = [];
+  const reports = new Map<string, string>();
   const github = {
     ...pulls,
     repo: 'owner/repo',
@@ -473,6 +477,7 @@ async function reviewRun(
   Object.assign(factory, {
     async openWorkspace(purpose: string) {
       const reviewing = purpose.startsWith('review-');
+      const previousReviews = tasks.length;
       let sha = reviewing && options.checkout ? options.checkout : poll.head!;
       let dirty = false;
       const sandbox = {
@@ -484,6 +489,7 @@ async function reviewRun(
         files: { read: async () => new Uint8Array([1]) },
         commands: {
           async run(command: string, { envs, timeoutMs }: { envs?: Record<string, string>; timeoutMs: number }) {
+            if (reviewing && options.moveDuringReview && tasks.length > previousReviews) sha = 'other-sha';
             if (reviewing && command.startsWith('pnpm ')) {
               events.push(`${sha}: ${command}`);
               if (command === options.dirtyAfter) dirty = true;
@@ -512,7 +518,15 @@ async function reviewRun(
           },
         },
       };
-      return new WorkspaceClass(sandbox, config, github.repo, githubToken);
+      const workspace = new WorkspaceClass(sandbox, config, github.repo, githubToken);
+      if (reviewing) {
+        workspace.download = async (paths, dir) => {
+          if (!paths.includes('.e2e/report.json')) return false;
+          reports.set(dir, tasks.length > previousReviews ? 'exploration' : 'suite');
+          return true;
+        };
+      }
+      return workspace;
     },
     async agent(...args: Parameters<Factory['agent']>) {
       const [, name, template, , vars, , , tools] = args;
@@ -535,7 +549,7 @@ async function reviewRun(
     },
   });
   await factory.attempt(() => factory.run());
-  return { reviews, merges: merges.map(({ sha }) => sha), fixes, tasks, events, suites, trace: trace.data };
+  return { reviews, merges: merges.map(({ sha }) => sha), fixes, tasks, events, suites, reports, trace: trace.data };
 }
 
 function reviewSteps(sha: string) {
@@ -560,6 +574,33 @@ test.describe('review approval', { tags: ['factory'] }, () => {
     expect(tasks[0]).toContain('`pnpm suite --no-cache` (exit 0)');
     expect(reviews[0]?.body).toContain('Approved');
     expect(merges).toEqual([approvedSha]);
+  });
+
+  test('accepts a test audit when exploration skips a change with no visible behavior', async () => {
+    const summary = 'Exploration skipped because only tests changed.';
+    const { tasks, reviews, merges } = await reviewRun({
+      review: { ...approval, summary, checks: [{ name: 'Test audit', passed: true, details: 'Covered.' }] },
+    });
+
+    expect(tasks[0]).toContain('explain the skip in `summary` and omit exploration from `checks`');
+    expect(reviews[0]?.body).toContain(summary);
+    expect(reviews[0]?.body).toContain('Test audit');
+    expect(merges).toEqual([approvedSha]);
+  });
+
+  test('rejects an approve verdict with a blocking finding even when all checks pass', async () => {
+    const finding: Review['findings'][number] = {
+      severity: 'blocking',
+      path: 'src/main.ts',
+      line: 8,
+      body: 'Broken flow.',
+    };
+    const { reviews, merges, fixes } = await reviewRun({ review: { ...approval, findings: [finding] } });
+
+    expect(merges).toEqual([]);
+    expect(reviews[0]?.body).toContain('Changes requested');
+    expect(fixes[0]).toContain('pnpm suite --no-cache');
+    expect(fixes[0]).toContain(finding.body);
   });
 
   test.each([
@@ -592,6 +633,14 @@ test.describe('review approval', { tags: ['factory'] }, () => {
     },
   );
 
+  test('keeps the failed suite report when exploration replaces it', async () => {
+    const { reports, reviews, fixes } = await reviewRun({ fail: 'pnpm suite --no-cache' });
+
+    expect([...reports.values()]).toEqual(['suite', 'exploration']);
+    expect(reviews[0]?.body).not.toContain('check failed');
+    expect(fixes[0]).not.toContain('check failed');
+  });
+
   test('stops before verification if the checkout differs from the PR commit', async () => {
     const { events, reviews, merges, trace } = await reviewRun({ checkout: 'other-sha' });
     const review = trace.stages.find((stage) => stage.name === 'review');
@@ -602,6 +651,15 @@ test.describe('review approval', { tags: ['factory'] }, () => {
     expect(review?.status).toBe('failed');
     expect(review?.error).toContain('other-sha');
     expect(review?.error).toContain(approvedSha);
+  });
+
+  test('refuses to post an approval if the reviewer ends on another commit', async () => {
+    const { events, reviews, merges, trace } = await reviewRun({ moveDuringReview: true });
+
+    expect(events).toEqual(reviewSteps(approvedSha));
+    expect(reviews).toEqual([]);
+    expect(merges).toEqual([]);
+    expect(trace.stages.find((stage) => stage.name === 'review')?.error).toContain('other-sha');
   });
 
   test('stops if a check changes files without changing the commit', async () => {
