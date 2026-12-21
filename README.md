@@ -38,6 +38,20 @@ flowchart LR
 - **No GitHub token in the sandbox.** Clones, fetches, and pushes pass the token to that single git command. The merger's GitHub actions are host-side MCP tools.
 - **Structured hand-offs.** Each agent ends with JSON that matches a schema ([`factory/src/schemas.ts`](factory/src/schemas.ts)), so the pipeline never parses prose.
 
+### Check a visible change independently
+
+For a change to the todo app, add one block like this to the GitHub issue.
+
+```e2e-holdout
+{"before":"Nothing to do yet.","after":"Your list is empty."}
+```
+
+The factory freezes the issue data and [e2e test](factory/holdout.ts) before coding. In a fresh sandbox, the test opens `/` and looks for exactly one of the two texts. The factory requires the old text on the original base and the new text on each pull request commit it reviews. A missing result or failed run stops the factory. Each verifier checks the base commit when it starts. If the base has moved, restart the run. The base can still change between verification and merge. Check the holdout stages in the run trace.
+
+For a flow, add an optional `"action"` string such as `"Add a todo named Buy milk"`. e2e runs that goal with `agent.act` before checking the text. Choose an action that already works on the base. Each comparison adds a sandbox and browser run per side, plus model calls for actions.
+
+The issue is public to the implementer. The verifier uses the original runner and dependencies and takes only `index.html` and `src/` from the proposed commit. The check also allows changes to `tests/*.e2e.ts`, which run separately in the usual suite. Any other changed path stops the comparison, including a new dependency or build setting. Leave out the block for other issues. The usual tests and review still apply.
+
 ### Prompts and settings
 
 Every prompt is Markdown under [`factory/prompts/`](factory/prompts):

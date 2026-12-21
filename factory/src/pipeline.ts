@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { runAgent, type AgentError } from './agent.ts';
 import type { FactoryConfig } from './config.ts';
 import type { GitHub, Issue } from './github.ts';
+import { freezeHoldout, verifyHoldout, type Holdout } from './holdout.ts';
 import { loadAgentPrompt, renderTask } from './prompts.ts';
 import { shellQuote, tail, Workspace } from './sandbox.ts';
 import {
@@ -73,6 +74,7 @@ export class Factory {
   private readonly status: StatusComment;
   private readonly workspaces: Workspace[] = [];
   private workspace: Workspace | undefined;
+  private holdout?: Holdout;
   private plan: Plan | undefined;
   private implementation: Implementation | undefined;
   private implementerSession: string | undefined;
@@ -120,7 +122,9 @@ export class Factory {
     this.workspace = await this.openWorkspace('workspace', this.config.baseBranch);
     await this.workspace.execOrThrow(`git checkout -B ${shellQuote(this.branch)}`);
 
+    this.holdout = await freezeHoldout(this.issue.body, this.workspace);
     await this.planStage();
+    if (this.holdout) await this.checkHoldout(this.holdout);
     await this.implementStage();
 
     // Review until approved, then merge. If the merger has to push (for example to bring the
@@ -204,6 +208,23 @@ export class Factory {
     }
     await this.github.comment(this.issue.number, renderPlan(output));
     this.trace.event('Posted the plan on the issue');
+  }
+
+  /** No agent runs in the sandbox that measures the issue's acceptance condition. */
+  private async checkHoldout(holdout: Holdout, head?: string): Promise<void> {
+    const purpose = head ? 'holdout-head' : 'holdout-base';
+    const workspace = await this.openWorkspace(purpose, this.config.baseBranch);
+    const stage = this.trace.stage(purpose);
+    try {
+      await verifyHoldout(workspace, this.config, holdout, head);
+      stage.end('passed', { summary: `Observed the ${head ? 'after' : 'before'} text on ${head ?? holdout.base}` });
+    } catch (error) {
+      stage.end('failed', { error: (error as Error).message });
+      throw error;
+    } finally {
+      await this.collectE2eArtifacts(workspace, stage);
+      await workspace.kill();
+    }
   }
 
   private async implementStage(): Promise<void> {
@@ -356,6 +377,7 @@ export class Factory {
     for (let round = 1; round <= this.config.limits.reviewRounds; round++) {
       const pull = await this.github.getPullRequest(this.pullNumber!);
       const headSha = pull.head.sha;
+      if (this.holdout) await this.checkHoldout(this.holdout, headSha);
       const reviewWorkspace = await this.openWorkspace(`review-${round}`, this.branch);
       const stage = this.trace.stage('review');
       await this.status.update(`Reviewing (round ${round})`);
