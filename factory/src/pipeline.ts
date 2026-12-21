@@ -357,11 +357,12 @@ export class Factory {
       const pull = await this.github.getPullRequest(this.pullNumber!);
       const headSha = pull.head.sha;
       const reviewWorkspace = await this.openWorkspace(`review-${round}`, this.branch);
-      const stage = this.trace.stage('review');
+      const stage = this.trace.stage('review', { sandboxId: reviewWorkspace.id });
       await this.status.update(`Reviewing (round ${round})`);
       try {
         await reviewWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
-        const { output, sessionId } = await this.agent<Review>(
+        const checks = await this.runReviewChecks(reviewWorkspace, stage, headSha);
+        const { output: report, sessionId } = await this.agent<Review>(
           stage,
           'reviewer',
           'task',
@@ -375,13 +376,16 @@ export class Factory {
             round,
             previousReview: previous || '(this is the first review)',
             evidenceDir: EVIDENCE_DIR,
-            ...reviewerCommands(this.config),
+            checks: list(checks.map((check) => `\`${check.name}\` (${check.details})`)),
+            e2eExploreCommand: this.config.e2e.exploreCommand,
           },
           undefined,
           reviewWorkspace,
         );
-        // The verdict counts only if no blocking finding contradicts it.
-        const approved = output.verdict === 'approve' && !output.findings.some((f) => f.severity === 'blocking');
+        // The reviewer may write local probes after the factory has checked the clean commit.
+        await assertReviewHead(reviewWorkspace, headSha, { allowProbes: true });
+        const output = checkedReview(report, checks);
+        const approved = output.verdict === 'approve';
         stage.end('passed', {
           output,
           sessionId,
@@ -419,6 +423,9 @@ export class Factory {
         await this.collectE2eArtifacts(this.workspace!, fix);
         await this.gate();
         await this.publish();
+      } catch (error) {
+        if (stage.data.status === 'running') stage.end('failed', { error: (error as Error).message });
+        throw error;
       } finally {
         await reviewWorkspace.kill();
       }
@@ -427,6 +434,25 @@ export class Factory {
       `Not approved after ${this.config.limits.reviewRounds} review rounds`,
       this.config.labels.blocked,
     );
+  }
+
+  /** Run on the review clone before the reviewer can change files or replace the suite's report. */
+  private async runReviewChecks(workspace: Workspace, stage: StageTrace, headSha: string): Promise<Review['checks']> {
+    const checks: Review['checks'] = [];
+    const record = (command: string, exitCode: number) => {
+      // Only publish command outcomes. The suite runs with browser and model credentials.
+      stage.log(`$ ${command} (exit ${exitCode})`);
+      checks.push({ name: command, passed: exitCode === 0, details: `exit ${exitCode}` });
+    };
+    await assertReviewHead(workspace, headSha);
+    for (const command of Object.values(this.config.checks)) {
+      record(command, (await workspace.exec(command)).exitCode);
+      await assertReviewHead(workspace, headSha);
+    }
+    const suite = await workspace.runE2e();
+    record(suite.command, suite.exitCode);
+    await assertReviewHead(workspace, headSha);
+    return checks;
   }
 
   /** Returns true when merged, false when the branch changed and needs another review. */
@@ -664,20 +690,36 @@ function list(items: string[]): string {
   return items.length ? items.map((item) => `- ${item}`).join('\n') : '- (none)';
 }
 
-/**
- * The commands the reviewer runs itself: the static checks, the e2e suite, and an
- * exploration of what the branch changed since the base branch the reviewer fetched.
- */
-export function reviewerCommands(config: FactoryConfig): {
-  checks: string;
-  e2eCommand: string;
-  e2eExploreCommand: string;
-} {
-  return {
-    checks: renderChecks(config),
-    e2eCommand: config.e2e.command,
-    e2eExploreCommand: `${config.e2e.exploreCommand} --changed-since origin/${config.baseBranch}`,
-  };
+/** Reject a moved branch or uncommitted edits left by setup or an earlier check. */
+async function assertReviewHead(workspace: Workspace, expected: string, { allowProbes = false } = {}): Promise<void> {
+  const command = allowProbes ? 'git rev-parse HEAD' : 'git rev-parse HEAD && git status --porcelain';
+  const [actual, changes] = (await workspace.execOrThrow(command)).trimEnd().split('\n', 2);
+  if (actual !== expected) {
+    throw new Error(
+      `Review checkout ${actual} differs from pull request head ${expected}. Retry on the latest commit.`,
+    );
+  }
+  if (changes) {
+    throw new Error(`Review checkout at ${expected} has uncommitted changes. Check setup and verification commands.`);
+  }
+}
+
+/** The host's results cannot substitute for the reviewer's independent checks, or vice versa. */
+function checkedReview(report: Review, hostChecks: Review['checks']): Review {
+  const reported =
+    Array.isArray(report.checks) && report.checks.length > 0
+      ? report.checks
+      : [{ name: 'Review', passed: false, details: 'No reviewer checks were reported. Verification is required.' }];
+  const checks = [...hostChecks, ...reported];
+  const failed = checks.filter((check) => check.passed !== true);
+  const approved =
+    report.verdict === 'approve' &&
+    failed.length === 0 &&
+    !report.findings.some((finding) => finding.severity === 'blocking');
+  const summary = failed.length
+    ? `Verification failed for ${failed.map((check) => `\`${check.name}\``).join(', ')}.\n\n${report.summary}`
+    : report.summary;
+  return { ...report, checks, summary, verdict: approved ? 'approve' : 'request_changes' };
 }
 
 function renderChecks(config: FactoryConfig): string {
@@ -742,7 +784,7 @@ export function renderReview(review: Review, approved: boolean, evidence: string
   return [
     `## ${approved ? '✅ Approved' : '🔁 Changes requested'} by the reviewer agent`,
     review.summary,
-    `### Verified\n${list(review.checks.map((check) => `${check.passed ? '✅' : '❌'} **${check.name}**: ${check.details}`))}`,
+    `### Verified\n${list(review.checks.map((check) => `${check.passed === true ? '✅' : '❌'} **${check.name}**: ${check.details}`))}`,
     review.findings.length
       ? `### Findings\n${list(review.findings.map((f) => `**${f.severity}**${f.path ? ` \`${f.path}${f.line ? `:${f.line}` : ''}\`` : ''}: ${f.body}`))}`
       : '',

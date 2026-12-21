@@ -188,17 +188,7 @@ async function smoke(): Promise<void> {
       cwd: '/home/user',
     });
     for (const setup of config.sandbox.setup) await workspace.execOrThrow(setup);
-    const result = await workspace.exec(`${config.e2e.command} --no-cache`, {
-      timeoutMs: 20 * 60 * 1000,
-      envs: {
-        APP_URL: workspace.appUrl,
-        APP_PORT: String(config.e2e.appPort),
-        APP_TRAFFIC_TOKEN: workspace.trafficToken,
-        E2E_BROWSER: config.e2e.browsers,
-        E2B_API_KEY: process.env.E2B_API_KEY ?? '',
-        AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY ?? '',
-      },
-    });
+    const result = await workspace.runE2e();
     console.log(result.stdout, result.stderr);
     process.exitCode = result.exitCode;
   } finally {

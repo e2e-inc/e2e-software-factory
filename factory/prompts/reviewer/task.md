@@ -18,19 +18,20 @@ Review the pull request for issue #{{issue.number}} at commit `{{headSha}}` (rev
 
 {{previousReview}}
 
-# Checks you must run yourself
+# Factory results for `{{headSha}}`
 
-Run these first, and record each result before you explore:
+The factory ran these commands in this checkout. Each line shows its exit code.
 
 {{checks}}
-- `{{e2eCommand}} --no-cache`
+
+Inspect the suite report in `.e2e/` before exploration replaces it. Do not repeat these commands. Report your own verification in `checks`.
 
 # Then audit, review, and explore
 
 1. Audit the tests against every acceptance criterion above. Missing or ineffective proof (a test that asserts nothing, asserts only the starting state, or would pass without the change) is blocking.
 2. Review the diff for bugs, edge cases, and regressions.
 3. Probe the change adversarially (edge inputs, empty states, reloads, flows the tests missed):
-   - `{{e2eExploreCommand}}`
+   - `{{e2eExploreCommand}} --changed-since origin/{{baseBranch}}`
 
    A confirmed defect in the changed behavior is blocking; include its reproduction steps and evidence. Say whether exploration ran cleanly, was skipped, or was blocked.
 

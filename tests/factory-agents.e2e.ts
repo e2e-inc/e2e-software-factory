@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
+import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import { test as base, expect } from 'e2e';
 import { agentAuthEnv, claudeAuthEnv } from '../factory/src/agent.ts';
 import type { FactoryConfig } from '../factory/src/config.ts';
 import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
-import { Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
+import { Factory, renderReview } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
 import { Workspace } from '../factory/src/sandbox.ts';
 import type { Implementation, Plan, Review } from '../factory/src/schemas.ts';
@@ -147,49 +148,41 @@ test.describe('factory agents', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('reviewer task', { tags: ['factory'] }, () => {
-  const config: FactoryConfig = {
-    ...factoryConfig,
-    baseBranch: 'release/2.x',
-    checks: { lint: 'pnpm lint:strict', types: 'pnpm types' },
-    e2e: { ...factoryConfig.e2e, command: 'pnpm suite', exploreCommand: 'pnpm probe:changed' },
-  };
+const reviewConfig: FactoryConfig = {
+  ...factoryConfig,
+  baseBranch: 'release/2.x',
+  checks: { lint: 'pnpm lint:strict', types: 'pnpm types' },
+  e2e: { ...factoryConfig.e2e, command: 'pnpm suite', exploreCommand: 'pnpm probe:changed', appPort: 8100 },
+};
 
-  test('renders the checks, the uncached suite, and explore scoped to the actual base branch', () => {
-    const task = renderTask('reviewer', 'task', {
-      issue: { number: 42, title: 'Add a filter', body: 'Filter the todos.' },
-      plan: 'The plan.',
-      implementation: { summary: 'Added a filter.' },
-      baseBranch: config.baseBranch,
-      headSha: 'abc1234',
-      round: 1,
-      previousReview: '(this is the first review)',
-      evidenceDir: 'evidence',
-      ...reviewerCommands(config),
-    });
-    const suite = task.indexOf('`pnpm suite --no-cache`');
+test.describe('reviewer task', { tags: ['factory'] }, () => {
+  test('shows the actual check results before exploration against the configured base branch', async () => {
+    const { tasks } = await reviewRun();
+    const task = tasks[0]!;
+    const suite = task.indexOf('`pnpm suite --no-cache` (exit 0)');
     const explore = task.indexOf('`pnpm probe:changed --changed-since origin/release/2.x`');
 
-    expect(task).toContain('- `pnpm lint:strict`\n- `pnpm types`');
+    expect(task).toContain('- `pnpm lint:strict` (exit 0)\n- `pnpm types` (exit 0)');
     expect(suite).toBeGreaterThan(-1);
     expect(explore).toBeGreaterThan(suite);
     expect(task).not.toContain('origin/main');
   });
 
-  test('the default config explores with pnpm test:e2e:explore against origin/main', () => {
-    const commands = reviewerCommands(factoryConfig);
+  test('the default config explores with pnpm test:e2e:explore against origin/main', async () => {
+    const { tasks } = await reviewRun({ config: factoryConfig });
 
-    expect(commands.e2eCommand).toBe('pnpm test:e2e');
-    expect(commands.e2eExploreCommand).toBe('pnpm test:e2e:explore --changed-since origin/main');
+    expect(tasks[0]).toContain('`pnpm test:e2e --no-cache` (exit 0)');
+    expect(tasks[0]).toContain('`pnpm test:e2e:explore --changed-since origin/main`');
   });
 
   test('reviewer instructions audit proof, review the diff, then explore adversarially', () => {
     const system = loadAgentPrompt('reviewer').system;
     const step = (title: string) => system.indexOf(`**${title}`);
 
-    expect(step('Run the checks yourself.')).toBeGreaterThan(-1);
+    expect(step('Inspect the factory results.')).toBeGreaterThan(-1);
+    expect(system).toContain('Do not rerun those commands.');
     expect(step('Audit the tests against every acceptance criterion.')).toBeGreaterThan(
-      step('Run the checks yourself.'),
+      step('Inspect the factory results.'),
     );
     expect(step('Review the diff')).toBeGreaterThan(step('Audit the tests against every acceptance criterion.'));
     expect(step('Explore what changed, adversarially.')).toBeGreaterThan(step('Review the diff'));
@@ -216,7 +209,7 @@ function scriptedGitHub(polls: Poll[]) {
       return {
         number,
         state: 'open',
-        merged: false,
+        merged: merges.length > 0,
         mergeable: true,
         mergeable_state: 'clean',
         head: { ref: 'factory/42-filter', sha: current().head ?? approvedSha },
@@ -381,6 +374,265 @@ const publishImplementation: Implementation = {
   notes: '',
 };
 
+const WorkspaceClass = Workspace as unknown as new (...args: unknown[]) => Workspace;
+
+function testTrace(repo: string, stage: string) {
+  return new RunTrace(
+    {
+      id: `9-${stage}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      repo,
+      issue: { number: issue9.number, title: issue9.title, url: issue9.html_url },
+    },
+    new Telemetry(),
+  );
+}
+
+const passingCheck = { name: 'Explore', passed: true, details: 'No defects found.' };
+const approval: Review = {
+  verdict: 'approve',
+  summary: 'Looks good.',
+  checks: [passingCheck],
+  findings: [],
+  evidence: [],
+};
+
+/** Send the model's tool call to the real host-side merger over an in-memory MCP transport. */
+async function callMerger(server: McpServerConfig | undefined, push: boolean) {
+  if (server?.type !== 'sdk') throw new Error('Missing factory merger tools');
+  const reply = Promise.withResolvers<void>();
+  const transport: Parameters<typeof server.instance.connect>[0] = {
+    async start() {},
+    async close() {},
+    async send() {
+      reply.resolve();
+    },
+  };
+  await server.instance.connect(transport);
+  try {
+    const params = push
+      ? { name: 'push_branch', arguments: {} }
+      : { name: 'merge_pull_request', arguments: { reason: 'approved' } };
+    transport.onmessage!({ jsonrpc: '2.0', id: 1, method: 'tools/call', params });
+    await reply.promise;
+  } finally {
+    await server.instance.close();
+  }
+}
+
+/** Exercise the factory's review loop and merge gate with scripted workspaces, agents and GitHub. */
+async function reviewRun(
+  options: {
+    config?: FactoryConfig;
+    review?: Partial<Review>;
+    checkout?: string;
+    dirtyAfter?: string;
+    fail?: string;
+    retry?: 'merger' | 'implementer';
+  } = {},
+) {
+  const baseConfig = options.config ?? reviewConfig;
+  const config = { ...baseConfig, limits: { ...baseConfig.limits, reviewRounds: options.retry ? 2 : 1 } };
+  const poll: Poll = { head: approvedSha, checks: {} };
+  const { github: pulls, merges } = scriptedGitHub([poll]);
+  const reviews: { commitId: string; body: string }[] = [];
+  const fixes: string[] = [];
+  const tasks: string[] = [];
+  const events: string[] = [];
+  const suites: unknown[] = [];
+  const github = {
+    ...pulls,
+    repo: 'owner/repo',
+    async ensureLabel() {},
+    async addLabels() {},
+    async removeLabel() {},
+    async listIssueComments() {
+      return [];
+    },
+    async comment() {
+      return { id: 1 };
+    },
+    async updateComment() {},
+    async findOpenPullRequest() {
+      return { number: 42 };
+    },
+    async updatePullRequest() {},
+    async commitFiles() {},
+    fileUrl: () => 'proof.png',
+    async createReview(_number: number, review: (typeof reviews)[number]) {
+      reviews.push(review);
+    },
+    async closeIssue() {},
+  } as unknown as GitHub;
+  const trace = testTrace(github.repo, 'review');
+  const factory = new Factory(config, github, issue9, trace);
+  const implementation: Implementation = {
+    ...publishImplementation,
+    tests: [{ file: 'tests/proof.e2e.ts', name: 'proof', behavior: 'Proves the change.' }],
+    evidence: [{ kind: 'screenshot', path: 'evidence/proof.png', caption: 'Proof' }],
+  };
+  Object.assign(factory, {
+    async openWorkspace(purpose: string) {
+      const reviewing = purpose.startsWith('review-');
+      let sha = reviewing && options.checkout ? options.checkout : poll.head!;
+      let dirty = false;
+      const sandbox = {
+        sandboxId: purpose,
+        getHost: (port: number) => `${port}-${purpose}.e2b.app`,
+        trafficAccessToken: 'test-traffic',
+        async setTimeout() {},
+        async kill() {},
+        files: { read: async () => new Uint8Array([1]) },
+        commands: {
+          async run(command: string, { envs, timeoutMs }: { envs?: Record<string, string>; timeoutMs: number }) {
+            if (reviewing && command.startsWith('pnpm ')) {
+              events.push(`${sha}: ${command}`);
+              if (command === options.dirtyAfter) dirty = true;
+              if (command === 'pnpm suite --no-cache') {
+                suites.push({
+                  url: envs?.APP_URL,
+                  port: envs?.APP_PORT,
+                  browser: envs?.E2E_BROWSER,
+                  token: envs?.APP_TRAFFIC_TOKEN,
+                  keys: Object.keys(envs ?? {}).toSorted(),
+                  timeoutMs,
+                });
+              }
+              if (command === options.fail) return { exitCode: 7, stdout: '', stderr: 'check failed' };
+            }
+            if (purpose === 'merge' && command.includes(' push origin ')) {
+              sha = 'pushed-sha';
+              poll.head = sha;
+            }
+            if (command === 'git rev-parse HEAD && git status --porcelain') {
+              return { ...ok, stdout: sha + '\n' + (dirty ? ' M src/todos.ts\n' : '') };
+            }
+            if (command === 'git rev-parse HEAD') return { ...ok, stdout: sha + '\n' };
+            if (command.startsWith('git status')) return { ...ok, stdout: '?? tests/proof.e2e.ts\n' };
+            return { ...ok, exitCode: command.startsWith('test -e ') ? 1 : 0, stdout: '' };
+          },
+        },
+      };
+      return new WorkspaceClass(sandbox, config, github.repo, githubToken);
+    },
+    async agent(...args: Parameters<Factory['agent']>) {
+      const [, name, template, , vars, , , tools] = args;
+      if (name === 'planner') return { output: publishPlan };
+      if (name === 'implementer') {
+        if (template === 'fix-review') {
+          fixes.push(renderTask(name, template, vars));
+          if (options.retry === 'implementer') poll.head = 'fixed-sha';
+        }
+        return { output: implementation };
+      }
+      if (name === 'merger') {
+        const push = options.retry === 'merger' && poll.head === approvedSha;
+        await callMerger(tools?.factory, push);
+        return { output: { merged: !push, reason: push ? 'Updated branch' : 'Approved' } };
+      }
+      events.push(`${vars.headSha}: reviewer`);
+      tasks.push(renderTask(name, template, vars));
+      return { output: poll.head === 'fixed-sha' ? approval : (options.review ?? approval) };
+    },
+  });
+  await factory.attempt(() => factory.run());
+  return { reviews, merges: merges.map(({ sha }) => sha), fixes, tasks, events, suites, trace: trace.data };
+}
+
+function reviewSteps(sha: string) {
+  return ['pnpm lint:strict', 'pnpm types', 'pnpm suite --no-cache', 'reviewer'].map((step) => `${sha}: ${step}`);
+}
+
+test.describe('review approval', { tags: ['factory'] }, () => {
+  test('verifies the fresh checkout before exploration even when GitHub reports no checks', async () => {
+    const { events, suites, tasks, reviews, merges } = await reviewRun();
+
+    expect(events).toEqual(reviewSteps(approvedSha));
+    expect(suites).toEqual([
+      {
+        url: 'https://8100-review-1.e2b.app',
+        port: '8100',
+        browser: 'e2b',
+        token: 'test-traffic',
+        keys: ['AI_GATEWAY_API_KEY', 'APP_PORT', 'APP_TRAFFIC_TOKEN', 'APP_URL', 'E2B_API_KEY', 'E2E_BROWSER'],
+        timeoutMs: 20 * 60 * 1000,
+      },
+    ]);
+    expect(tasks[0]).toContain('`pnpm suite --no-cache` (exit 0)');
+    expect(reviews[0]?.body).toContain('Approved');
+    expect(merges).toEqual([approvedSha]);
+  });
+
+  test.each([
+    {
+      reason: 'failed',
+      checks: [passingCheck, { name: 'Audit', passed: false, details: 'Missing assertion.' }],
+      message: 'Missing assertion.',
+    },
+    { reason: 'empty', checks: [], message: 'No reviewer checks' },
+    { reason: 'missing', checks: undefined, message: 'No reviewer checks' },
+  ])('rejects an approve verdict with $reason checks', async ({ checks, message }) => {
+    const { reviews, merges, fixes } = await reviewRun({ review: { ...approval, checks } });
+
+    expect(merges).toEqual([]);
+    expect(reviews[0]?.body).toContain('Changes requested');
+    expect(fixes[0]).toContain(message);
+  });
+
+  test.each([{ command: 'pnpm types' }, { command: 'pnpm suite --no-cache' }])(
+    'refuses approval when the actual $command exits nonzero',
+    async ({ command }) => {
+      const { reviews, merges, fixes, tasks, trace } = await reviewRun({ fail: command });
+
+      expect(merges).toEqual([]);
+      expect(tasks[0]).toContain(`\`${command}\` (exit 7)`);
+      expect(reviews[0]?.body).toContain('Changes requested');
+      expect(trace.stages.find((stage) => stage.name === 'review')?.summary).toContain(command);
+      expect(fixes[0]).toContain(command);
+      expect(fixes[0]).toContain('exit 7');
+    },
+  );
+
+  test('stops before verification if the checkout differs from the PR commit', async () => {
+    const { events, reviews, merges, trace } = await reviewRun({ checkout: 'other-sha' });
+    const review = trace.stages.find((stage) => stage.name === 'review');
+
+    expect(events).toEqual([]);
+    expect(reviews).toEqual([]);
+    expect(merges).toEqual([]);
+    expect(review?.status).toBe('failed');
+    expect(review?.error).toContain('other-sha');
+    expect(review?.error).toContain(approvedSha);
+  });
+
+  test('stops if a check changes files without changing the commit', async () => {
+    const { events, reviews, merges, trace } = await reviewRun({ dirtyAfter: 'pnpm lint:strict' });
+
+    expect(events).toEqual([`${approvedSha}: pnpm lint:strict`]);
+    expect(reviews).toEqual([]);
+    expect(merges).toEqual([]);
+    expect(trace.stages.find((stage) => stage.name === 'review')?.error).toContain('uncommitted changes');
+  });
+
+  test('runs all checks again on a commit pushed by the merger', async () => {
+    const { events, reviews, merges } = await reviewRun({ retry: 'merger' });
+
+    expect(events).toEqual([...reviewSteps(approvedSha), ...reviewSteps('pushed-sha')]);
+    expect(reviews.map((review) => review.commitId)).toEqual([approvedSha, 'pushed-sha']);
+    expect(merges).toEqual(['pushed-sha']);
+  });
+
+  test('only merges a fix after a fresh review of the replacement commit', async () => {
+    const { events, reviews, merges } = await reviewRun({
+      review: { ...approval, checks: [{ ...passingCheck, passed: false }] },
+      retry: 'implementer',
+    });
+
+    expect(reviews[0]?.body).toContain('Changes requested');
+    expect(events).toEqual([...reviewSteps(approvedSha), ...reviewSteps('fixed-sha')]);
+    expect(merges).toEqual(['fixed-sha']);
+  });
+});
+
 /**
  * Runs the production publish stage and its failure handling with E2B and GitHub replaced at
  * their boundaries. The sandbox answers git commands and logs them; `push` decides how the
@@ -403,7 +655,6 @@ async function publish(push: { exitCode: number; stderr: string }) {
     async kill() {},
   };
   // The real Workspace runs the push, so its redaction of the token applies as in production.
-  const WorkspaceClass = Workspace as unknown as new (...args: unknown[]) => Workspace;
   const workspace = new WorkspaceClass(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', githubToken);
 
   const calls: { method: string; args: unknown[] }[] = [];
@@ -433,14 +684,7 @@ async function publish(push: { exitCode: number; stderr: string }) {
     },
   } as unknown as GitHub;
 
-  const trace = new RunTrace(
-    {
-      id: `9-publish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      repo: github.repo,
-      issue: { number: issue9.number, title: issue9.title, url: issue9.html_url },
-    },
-    new Telemetry(),
-  );
+  const trace = testTrace(github.repo, 'publish');
   const factory = new Factory(factoryConfig, github, issue9, trace, {
     workspace,
     plan: publishPlan,

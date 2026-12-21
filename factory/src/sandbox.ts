@@ -22,11 +22,13 @@ export class Workspace {
   readonly sandbox: Sandbox;
   readonly repoDir: string;
   readonly appUrl: string;
+  private readonly config: FactoryConfig;
   private readonly githubToken: string;
   private readonly repo: string;
 
   private constructor(sandbox: Sandbox, config: FactoryConfig, repo: string, githubToken: string) {
     this.sandbox = sandbox;
+    this.config = config;
     this.repoDir = config.sandbox.repoDir;
     this.repo = repo;
     this.githubToken = githubToken;
@@ -58,6 +60,27 @@ export class Workspace {
 
   get id(): string {
     return this.sandbox.sandboxId;
+  }
+
+  /** Only the browser, private app and verification model settings needed by e2e. */
+  get e2eEnv(): Record<string, string> {
+    const { appPort, browsers } = this.config.e2e;
+    return {
+      APP_URL: this.appUrl,
+      APP_PORT: String(appPort),
+      APP_TRAFFIC_TOKEN: this.trafficToken,
+      E2E_BROWSER: browsers,
+      AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY ?? '',
+      ...(browsers === 'e2b' ? { E2B_API_KEY: process.env.E2B_API_KEY ?? '' } : {}),
+    };
+  }
+
+  /** Run the same uncached suite for smoke tests and pull request verification. */
+  async runE2e() {
+    await this.refreshTimeout(this.config.sandbox.timeoutMs);
+    const command = `${this.config.e2e.command} --no-cache`;
+    const result = await this.exec(command, { timeoutMs: 20 * 60 * 1000, envs: this.e2eEnv });
+    return { command, ...result };
   }
 
   /** Runs a shell command in the sandbox and returns its output without throwing on a non-zero exit. */
