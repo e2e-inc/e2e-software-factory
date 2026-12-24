@@ -4,7 +4,7 @@ import { runAgent, type AgentError } from './agent.ts';
 import type { FactoryConfig } from './config.ts';
 import type { GitHub, Issue } from './github.ts';
 import { loadAgentPrompt, renderTask } from './prompts.ts';
-import { shellQuote, tail, Workspace } from './sandbox.ts';
+import { shellQuote, tail, Workspace, type ExecResult } from './sandbox.ts';
 import {
   implementationSchema,
   mergeSchema,
@@ -77,6 +77,8 @@ export class Factory {
   private implementation: Implementation | undefined;
   private implementerSession: string | undefined;
   private pullNumber: number | undefined;
+  /** The commit the factory or its merger last pushed. */
+  private pushedSha: string | undefined;
 
   constructor(config: FactoryConfig, github: GitHub, issue: Issue, trace: RunTrace, state: FactoryState = {}) {
     this.config = config;
@@ -322,6 +324,7 @@ export class Factory {
       throw error;
     }
     const sha = (await workspace.execOrThrow('git rev-parse HEAD')).trim();
+    this.pushedSha = sha;
 
     const evidence = await this.uploadEvidence(workspace, this.implementation!.evidence, 'implementer', stage);
     const body = renderPullRequest({
@@ -354,14 +357,14 @@ export class Factory {
   private async reviewLoop(): Promise<string> {
     let previous = '';
     for (let round = 1; round <= this.config.limits.reviewRounds; round++) {
-      const pull = await this.github.getPullRequest(this.pullNumber!);
+      const pull = await this.github.getPullRequest(this.pullNumber!, this.pushedSha);
       const headSha = pull.head.sha;
       const reviewWorkspace = await this.openWorkspace(`review-${round}`, this.branch);
       const stage = this.trace.stage('review', { sandboxId: reviewWorkspace.id });
       await this.status.update(`Reviewing (round ${round})`);
       try {
         await reviewWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
-        const { checks, suitePassed } = await this.runReviewChecks(reviewWorkspace, stage, headSha);
+        const { checks, failures, suitePassed } = await this.runReviewChecks(reviewWorkspace, stage, headSha);
         // Save a failed suite before the reviewer's exploration replaces its report.
         if (!suitePassed) await this.collectE2eArtifacts(reviewWorkspace, stage, 'suite');
         const { output: report, sessionId } = await this.agent<Review>(
@@ -378,7 +381,7 @@ export class Factory {
             round,
             previousReview: previous || '(this is the first review)',
             evidenceDir: EVIDENCE_DIR,
-            checks: list(checks.map((check) => `\`${check.name}\` (${check.details})`)),
+            checks: [list(checks.map((check) => `\`${check.name}\` (${check.details})`)), ...failures].join('\n\n'),
             e2eExploreCommand: this.config.e2e.exploreCommand,
           },
           undefined,
@@ -441,22 +444,26 @@ export class Factory {
   /** Verify the clean pull request commit before the reviewer can edit the checkout. */
   private async runReviewChecks(workspace: Workspace, stage: StageTrace, headSha: string) {
     const checks: Review['checks'] = [];
-    const record = (command: string, exitCode: number) => {
-      // Only publish command outcomes. The suite runs with browser and model credentials.
-      stage.log(`$ ${command} (exit ${exitCode})`);
+    const failures: string[] = [];
+    const record = (command: string, { exitCode, stdout, stderr }: ExecResult) => {
       const passed = exitCode === 0;
+      // The review on GitHub shows exit codes only. The trace and the reviewer also get a failed
+      // command's output, redacted because the suite runs with browser and model credentials.
+      const output = passed ? '' : workspace.redact(`${stdout}\n${stderr}`).trim() || '(no output)';
+      stage.log(`$ ${command} (exit ${exitCode})${output && `\n${output}`}`);
+      if (!passed) failures.push(`\`${command}\` failed:\n\`\`\`\n${tail(output, 60).slice(-8000)}\n\`\`\``);
       checks.push({ name: command, passed, details: `exit ${exitCode}` });
       return passed;
     };
     await assertReviewHead(workspace, headSha);
     for (const command of Object.values(this.config.checks)) {
-      record(command, (await workspace.exec(command)).exitCode);
+      record(command, await workspace.exec(command));
       await assertReviewHead(workspace, headSha);
     }
     const suite = await workspace.runE2e();
-    const suitePassed = record(suite.command, suite.exitCode);
+    const suitePassed = record(suite.command, suite);
     await assertReviewHead(workspace, headSha);
-    return { checks, suitePassed };
+    return { checks, failures, suitePassed };
   }
 
   /** Returns true when merged, false when the branch changed and needs another review. */
@@ -503,6 +510,7 @@ export class Factory {
         return true;
       }
       if (state.pushedSha) {
+        this.pushedSha = state.pushedSha;
         this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
         // Keep the implementer's sandbox on the same commit for later fixes.
         await this.workspace!.gitRemote(`fetch origin ${shellQuote(this.branch)}`);

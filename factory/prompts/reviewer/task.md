@@ -20,7 +20,7 @@ Review the pull request for issue #{{issue.number}} at commit `{{headSha}}` (rev
 
 # Factory results for `{{headSha}}`
 
-The factory ran these commands in this checkout. Each line shows its exit code.
+The factory ran these commands in this checkout. Each line shows its exit code. The end of each failed command's output follows the list.
 
 {{checks}}
 
@@ -33,6 +33,6 @@ Inspect the suite report in `.e2e/` before exploration replaces it. Do not repea
 3. Probe the change adversarially (edge inputs, empty states, reloads, flows the tests missed):
    - `{{e2eExploreCommand}} --changed-since origin/{{baseBranch}}`
 
-   A confirmed defect in the changed behavior is blocking. Include its reproduction steps and evidence. If explore returns `skipped` because there is no user-visible change, explain the skip in `summary` and omit exploration from `checks`. A blocked or failed run counts as a failed check.
+   A confirmed defect in the changed behavior is blocking. Include its reproduction steps and evidence. If explore returns `skipped` because there is no user-visible change, explain the skip in `summary` and omit exploration from `checks`. Do the same if it exits with `AUTOMATION_UNSUPPORTED` and "exploration concluded nothing", and the diff changes nothing the app shows or does. Any other blocked or failed run counts as a failed check.
 
 Save your screenshots to `{{evidenceDir}}/`. Finish with the structured output.

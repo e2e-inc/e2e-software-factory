@@ -117,9 +117,17 @@ export class Workspace {
     return `-c http.https://github.com/.extraheader=${shellQuote(`AUTHORIZATION: basic ${basic}`)}`;
   }
 
-  private redact(text: string): string {
+  /** Hides the credentials that commands in this sandbox receive. */
+  redact(text: string): string {
     const basic = Buffer.from(`x-access-token:${this.githubToken}`).toString('base64');
-    return text.replaceAll(basic, '***').replaceAll(this.githubToken, '***');
+    const { AI_GATEWAY_API_KEY = '', E2B_API_KEY = '' } = this.e2eEnv;
+    return (
+      [basic, this.githubToken, AI_GATEWAY_API_KEY, E2B_API_KEY, this.trafficToken]
+        // Clients trim their keys, so a command can print one without the newline it was configured with.
+        .flatMap((secret) => [secret, secret.trim()])
+        .filter(Boolean)
+        .reduce((clean, secret) => clean.replaceAll(secret, '***'), text)
+    );
   }
 
   /**

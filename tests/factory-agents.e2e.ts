@@ -3,7 +3,7 @@ import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import { test as base, expect } from 'e2e';
 import { agentAuthEnv, claudeAuthEnv } from '../factory/src/agent.ts';
 import type { FactoryConfig } from '../factory/src/config.ts';
-import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
+import { GitHub, type CheckSummary, type Issue, type PullRequest } from '../factory/src/github.ts';
 import { Factory, renderReview } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
 import { Workspace } from '../factory/src/sandbox.ts';
@@ -193,7 +193,7 @@ test.describe('reviewer task', { tags: ['factory'] }, () => {
     expect(system).toContain('A confirmed defect in the changed behavior is **blocking**');
     expect(system).toContain('reproduction steps and the evidence');
     expect(system).toContain('not a blocker by itself');
-    expect(system).toContain('A blocked or failed exploration must have `passed: false`');
+    expect(system).toContain('Any other blocked or failed exploration must have `passed: false`');
     expect(system).toContain('Return to the reviewed commit before giving your verdict');
   });
 });
@@ -430,6 +430,9 @@ async function reviewRun(
     moveDuringReview?: boolean;
     dirtyAfter?: string;
     fail?: string;
+    failOutput?: string;
+    /** How many reads of the pull request still show the old head after a push. */
+    staleReads?: number;
     retry?: 'merger' | 'implementer';
   } = {},
 ) {
@@ -467,6 +470,20 @@ async function reviewRun(
     },
     async closeIssue() {},
   } as unknown as GitHub;
+  if (options.staleReads) {
+    let visible = approvedSha;
+    let stale = options.staleReads;
+    // The real polling, over a GitHub that is slow to show a new head.
+    Object.assign(github, {
+      wait: async () => {},
+      getPullRequest: GitHub.prototype.getPullRequest,
+      async request() {
+        const pull = await pulls.getPullRequest(42);
+        if (pull.head.sha !== visible && stale-- <= 0) visible = pull.head.sha;
+        return { ...pull, head: { ...pull.head, sha: visible } };
+      },
+    });
+  }
   const trace = testTrace(github.repo, 'review');
   const factory = new Factory(config, github, issue9, trace);
   const implementation: Implementation = {
@@ -503,7 +520,9 @@ async function reviewRun(
                   timeoutMs,
                 });
               }
-              if (command === options.fail) return { exitCode: 7, stdout: '', stderr: 'check failed' };
+              if (command === options.fail) {
+                return { exitCode: 7, stdout: '', stderr: options.failOutput ?? 'check failed' };
+              }
             }
             if (purpose === 'merge' && command.includes(' push origin ')) {
               sha = 'pushed-sha';
@@ -512,7 +531,9 @@ async function reviewRun(
             if (command === 'git rev-parse HEAD && git status --porcelain') {
               return { ...ok, stdout: sha + '\n' + (dirty ? ' M src/todos.ts\n' : '') };
             }
-            if (command === 'git rev-parse HEAD') return { ...ok, stdout: sha + '\n' };
+            if (command === 'git rev-parse HEAD') {
+              return { ...ok, stdout: (purpose === 'workspace' ? poll.head : sha) + '\n' };
+            }
             if (command.startsWith('git status')) return { ...ok, stdout: '?? tests/proof.e2e.ts\n' };
             return { ...ok, exitCode: command.startsWith('test -e ') ? 1 : 0, stdout: '' };
           },
@@ -549,7 +570,19 @@ async function reviewRun(
     },
   });
   await factory.attempt(() => factory.run());
-  return { reviews, merges: merges.map(({ sha }) => sha), fixes, tasks, events, suites, reports, trace: trace.data };
+  const review = trace.data.stages.find((stage) => stage.name === 'review');
+  const transcript = review?.transcript ? readFileSync(`${trace.dir}/${review.transcript}`, 'utf8') : '';
+  return {
+    reviews,
+    merges: merges.map(({ sha }) => sha),
+    fixes,
+    tasks,
+    events,
+    suites,
+    reports,
+    transcript,
+    trace: trace.data,
+  };
 }
 
 function reviewSteps(sha: string) {
@@ -586,6 +619,17 @@ test.describe('review approval', { tags: ['factory'] }, () => {
     expect(reviews[0]?.body).toContain(summary);
     expect(reviews[0]?.body).toContain('Test audit');
     expect(merges).toEqual([approvedSha]);
+  });
+
+  test('both reviewer prompts skip an exploration that ran no step only when the app is unchanged', async () => {
+    const { tasks } = await reviewRun();
+
+    for (const prompt of [loadAgentPrompt('reviewer').system, tasks[0]!]) {
+      expect(prompt).toContain('`AUTOMATION_UNSUPPORTED` and "exploration concluded nothing"');
+      expect(prompt).toContain('the diff changes nothing the app shows or does');
+      expect(prompt).toContain('Any other blocked or failed');
+    }
+    expect(loadAgentPrompt('reviewer').system).toContain('Verify the change another way and record that in `checks`');
   });
 
   test('rejects an approve verdict with a blocking finding even when all checks pass', async () => {
@@ -641,6 +685,45 @@ test.describe('review approval', { tags: ['factory'] }, () => {
     expect(fixes[0]).not.toContain('check failed');
   });
 
+  test.each([{ command: 'pnpm types' }, { command: 'pnpm suite --no-cache' }])(
+    'shows the reviewer why $command failed and keeps the output out of the pull request',
+    async ({ command }) => {
+      const { tasks, transcript, reviews, fixes } = await reviewRun({ fail: command });
+
+      expect(tasks[0]).toContain(`\`${command}\` failed:\n\`\`\`\ncheck failed\n\`\`\``);
+      expect(transcript).toContain('check failed');
+      expect(reviews[0]?.body).not.toContain('check failed');
+      expect(fixes[0]).not.toContain('check failed');
+    },
+  );
+
+  test('hides credentials in the output of a failed suite', async ({ authEnv }) => {
+    const gatewayKey = 'test-gateway-secret';
+    authEnv({ AI_GATEWAY_API_KEY: `${gatewayKey}\n` });
+    const { tasks, transcript } = await reviewRun({
+      fail: 'pnpm suite --no-cache',
+      failOutput: `suite crashed with ${gatewayKey} test-traffic ${githubToken} ${basicAuth}`,
+    });
+
+    for (const text of [tasks[0]!, transcript]) {
+      expect(text).toContain('suite crashed with *** *** *** ***');
+      expect(text).not.toContain(gatewayKey);
+      expect(text).not.toContain(githubToken);
+      expect(text).not.toContain(basicAuth);
+    }
+  });
+
+  test('keeps the end of a long output without flooding the reviewer', async () => {
+    const { tasks, transcript } = await reviewRun({
+      fail: 'pnpm types',
+      failOutput: `first line\n${'x'.repeat(20_000)}\nthe actual error`,
+    });
+
+    expect(tasks[0]).toContain('the actual error');
+    expect(tasks[0]).not.toContain('x'.repeat(8_000));
+    expect(transcript).toContain('first line');
+  });
+
   test('stops before verification if the checkout differs from the PR commit', async () => {
     const { events, reviews, merges, trace } = await reviewRun({ checkout: 'other-sha' });
     const review = trace.stages.find((stage) => stage.name === 'review');
@@ -688,6 +771,28 @@ test.describe('review approval', { tags: ['factory'] }, () => {
     expect(reviews[0]?.body).toContain('Changes requested');
     expect(events).toEqual([...reviewSteps(approvedSha), ...reviewSteps('fixed-sha')]);
     expect(merges).toEqual(['fixed-sha']);
+  });
+});
+
+test.describe('pull request head after a push', { tags: ['factory'] }, () => {
+  const rejected = { ...approval, checks: [{ ...passingCheck, passed: false }] };
+
+  test.each([
+    { retry: 'implementer', pushed: 'fixed-sha', review: rejected },
+    { retry: 'merger', pushed: 'pushed-sha', review: approval },
+  ] as const)('waits until GitHub shows the commit the $retry pushed', async ({ retry, pushed, review }) => {
+    const { events, merges } = await reviewRun({ retry, review, staleReads: 3 });
+
+    expect(events).toEqual([...reviewSteps(approvedSha), ...reviewSteps(pushed)]);
+    expect(merges).toEqual([pushed]);
+  });
+
+  test('stops without reviewing the old commit when GitHub never shows the new one', async () => {
+    const { events, merges, trace } = await reviewRun({ retry: 'implementer', review: rejected, staleReads: 100 });
+
+    expect(events).toEqual(reviewSteps(approvedSha));
+    expect(merges).toEqual([]);
+    expect(trace.status).toBe('failed');
   });
 });
 
