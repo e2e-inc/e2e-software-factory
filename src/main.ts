@@ -3,6 +3,7 @@ import { addTodo, countRemaining, loadTodos, removeTodo, saveTodos, toggleTodo, 
 
 const form = document.querySelector<HTMLFormElement>('.add-form')!;
 const input = document.querySelector<HTMLInputElement>('#new-todo')!;
+const deadlineInput = document.querySelector<HTMLInputElement>('#new-deadline')!;
 const list = document.querySelector<HTMLUListElement>('.todo-list')!;
 const empty = document.querySelector<HTMLParagraphElement>('.empty')!;
 const remaining = document.querySelector<HTMLParagraphElement>('.remaining')!;
@@ -37,7 +38,14 @@ function render(): void {
       remove.setAttribute('aria-label', `Delete ${todo.title}`);
       remove.addEventListener('click', () => update(removeTodo(todos, todo.id)));
 
-      item.append(checkbox, label, remove);
+      item.append(checkbox, label);
+      if (todo.deadline) {
+        const due = document.createElement('span');
+        due.className = 'deadline';
+        due.textContent = `Due ${todo.deadline}`;
+        item.append(due);
+      }
+      item.append(remove);
       return item;
     }),
   );
@@ -50,8 +58,9 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   const title = input.value.trim();
   if (!title) return;
-  update(addTodo(todos, title));
+  update(addTodo(todos, title, deadlineInput.value));
   input.value = '';
+  deadlineInput.value = '';
   input.focus();
 });
 
