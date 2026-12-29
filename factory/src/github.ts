@@ -33,6 +33,8 @@ export class GitHub {
   readonly owner: string;
   readonly name: string;
   readonly token: string;
+  /** Replaceable in tests; defaults to the real clock. */
+  wait: (ms: number) => Promise<void> = sleep;
 
   constructor(repo: string, token: string) {
     const [owner, name] = repo.split('/');
@@ -141,12 +143,14 @@ export class GitHub {
     await this.request('PATCH', `/pulls/${number}`, input);
   }
 
-  async getPullRequest(number: number): Promise<PullRequest> {
+  /** Pass `pushedSha` after a push: GitHub can answer with the previous head for a few seconds. */
+  async getPullRequest(number: number, pushedSha?: string): Promise<PullRequest> {
     // GitHub computes `mergeable` lazily; poll briefly until it is known.
     for (let attempt = 0; ; attempt++) {
       const pull = await this.request<PullRequest>('GET', `/pulls/${number}`);
-      if (pull.mergeable !== null || attempt >= 10) return pull;
-      await sleep(2000);
+      const current = pushedSha === undefined || pull.head.sha === pushedSha;
+      if ((current && pull.mergeable !== null) || attempt >= 10) return pull;
+      await this.wait(2000);
     }
   }
 

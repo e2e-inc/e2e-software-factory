@@ -24,9 +24,8 @@ export default defineFactoryConfig({
     checkAttempts: 3,
     reviewRounds: 3,
     ciWaitMs: 15 * 60 * 1000,
-    // CI check names that must appear and pass before the merger may merge. Empty merges once no
-    // check is pending or failing, even when no check ran. Pull requests opened with the default
-    // GITHUB_TOKEN don't trigger CI, so list names only when FACTORY_GITHUB_TOKEN is set, e.g.
+    // List required jobs only when CI runs on factory pull requests. With an empty list, the
+    // sandbox checks still have to pass and any pending or failed GitHub check blocks the merge.
     // requiredChecks: ['Lint, format, typecheck', 'e2e'],
     requiredChecks: [],
   },

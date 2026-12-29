@@ -81,16 +81,10 @@ export async function runAgent<T>(options: {
 
   const env: Record<string, string> = {
     ...agentAuthEnv(agent),
-    // GPT-6 Luna, through the Vercel AI Gateway, runs the agent steps of the e2e tests.
-    AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY ?? '',
-    APP_URL: workspace.appUrl,
-    APP_TRAFFIC_TOKEN: workspace.trafficToken,
-    APP_PORT: String(config.e2e.appPort),
-    E2E_BROWSER: config.e2e.browsers,
+    ...workspace.e2eEnv,
     IS_SANDBOX: '1',
     DISABLE_AUTOUPDATER: '1',
     CLAUDE_AGENT_SDK_CLIENT_APP: 'e2e-software-factory',
-    ...(config.e2e.browsers === 'e2b' ? { E2B_API_KEY: process.env.E2B_API_KEY ?? '' } : {}),
     ...stage.run.telemetry.claudeEnv(stage.span, {
       'factory.run_id': stage.run.data.id,
       'factory.issue': String(stage.run.data.issue.number),

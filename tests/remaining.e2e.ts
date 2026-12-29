@@ -1,4 +1,5 @@
-import { test, expect } from 'e2e';
+import { expect } from 'e2e';
+import { test } from './todo-actions.ts';
 
 test.describe('remaining count', { tags: ['todos'] }, () => {
   test.beforeEach(async ({ app }) => {
@@ -9,48 +10,46 @@ test.describe('remaining count', { tags: ['todos'] }, () => {
   const title = 'Write the release notes';
   const other = 'Book the venue';
   const third = 'Order the snacks';
-  const addTodo = 'Add a todo named {title}';
-  const markDone = 'Mark {title} as done';
 
-  test('counts a new todo as remaining', async ({ agent, screen }) => {
-    await agent.act(addTodo, { params: { title } });
+  test('counts a new todo as remaining', async ({ todos, screen }) => {
+    await todos.add(title);
 
     await expect(screen.getByRole('checkbox', title)).not.toBeChecked();
     await expect(screen.getByRole('status', remaining)).toHaveText('1 remaining');
   });
 
-  test('counts each added todo', async ({ agent, screen }) => {
-    await agent.act(addTodo, { params: { title: other } });
+  test('counts each added todo', async ({ todos, screen }) => {
+    await todos.add(other);
     await screen.getByRole('checkbox', other).waitFor();
 
-    await agent.act(addTodo, { params: { title } });
+    await todos.add(title);
 
     await expect(screen.getByRole('checkbox', title)).toBeVisible();
     await expect(screen.getByRole('status', remaining)).toHaveText('2 remaining');
   });
 
-  test('excludes a completed todo', async ({ agent, screen }) => {
+  test('excludes a completed todo', async ({ todos, screen }) => {
     const todo = screen.getByRole('checkbox', title);
-    await agent.act(addTodo, { params: { title: other } });
-    await agent.act(addTodo, { params: { title } });
+    await todos.add(other);
+    await todos.add(title);
     await todo.waitFor();
 
     // The second todo shown: this list adds new todos at the end.
-    await agent.act(markDone, { params: { title } });
+    await todos.complete(title);
 
     await expect(todo).toBeChecked();
     await expect(screen.getByRole('checkbox', other)).not.toBeChecked();
     await expect(screen.getByRole('status', remaining)).toHaveText('1 remaining');
   });
 
-  test('excludes every completed todo among several', async ({ agent, screen }) => {
+  test('excludes every completed todo among several', async ({ todos, screen }) => {
     const todo = screen.getByRole('checkbox', title);
-    await agent.act(addTodo, { params: { title: other } });
-    await agent.act(addTodo, { params: { title } });
-    await agent.act(addTodo, { params: { title: third } });
+    await todos.add(other);
+    await todos.add(title);
+    await todos.add(third);
     await screen.getByRole('checkbox', third).waitFor();
 
-    await agent.act(markDone, { params: { title } });
+    await todos.complete(title);
 
     await expect(todo).toBeChecked();
     await expect(screen.getByRole('checkbox', other)).not.toBeChecked();
@@ -58,51 +57,51 @@ test.describe('remaining count', { tags: ['todos'] }, () => {
     await expect(screen.getByRole('status', remaining)).toHaveText('2 remaining');
   });
 
-  test('counts a todo again when it is unchecked', async ({ agent, screen }) => {
+  test('counts a todo again when it is unchecked', async ({ todos, screen }) => {
     const todo = screen.getByRole('checkbox', title);
-    await agent.act(addTodo, { params: { title: other } });
-    await agent.act(addTodo, { params: { title } });
+    await todos.add(other);
+    await todos.add(title);
     await todo.waitFor();
-    await agent.act(markDone, { params: { title } });
+    await todos.complete(title);
     await screen.getByRole('checkbox', title, { checked: true }).waitFor();
 
-    await agent.act('Mark {title} as not done', { params: { title } });
+    await todos.reopen(title);
 
     await expect(todo).not.toBeChecked();
     await expect(screen.getByRole('status', remaining)).toHaveText('2 remaining');
   });
 
-  test('shows zero when every todo is done', async ({ agent, screen }) => {
+  test('shows zero when every todo is done', async ({ todos, screen }) => {
     const todo = screen.getByRole('checkbox', title);
-    await agent.act(addTodo, { params: { title } });
+    await todos.add(title);
     await todo.waitFor();
 
-    await agent.act(markDone, { params: { title } });
+    await todos.complete(title);
 
     await expect(todo).toBeChecked();
     await expect(screen.getByRole('status', remaining)).toHaveText('0 remaining');
   });
 
-  test('drops a deleted todo from the count', async ({ agent, screen }) => {
-    await agent.act(addTodo, { params: { title: other } });
-    await agent.act(addTodo, { params: { title } });
+  test('drops a deleted todo from the count', async ({ todos, screen }) => {
+    await todos.add(other);
+    await todos.add(title);
     await screen.getByRole('checkbox', title).waitFor();
 
-    await agent.act('Delete the todo named {title}', { params: { title } });
+    await todos.remove(title);
 
     await expect(screen.getByRole('checkbox', title)).toHaveCount(0);
     await expect(screen.getByRole('checkbox', other)).toBeVisible();
     await expect(screen.getByRole('status', remaining)).toHaveText('1 remaining');
   });
 
-  test('keeps the count when a done todo is deleted', async ({ agent, screen }) => {
-    await agent.act(addTodo, { params: { title: other } });
-    await agent.act(addTodo, { params: { title } });
+  test('keeps the count when a done todo is deleted', async ({ todos, screen }) => {
+    await todos.add(other);
+    await todos.add(title);
     await screen.getByRole('checkbox', title).waitFor();
-    await agent.act(markDone, { params: { title } });
+    await todos.complete(title);
     await screen.getByRole('checkbox', title, { checked: true }).waitFor();
 
-    await agent.act('Delete the todo named {title}', { params: { title } });
+    await todos.remove(title);
 
     await expect(screen.getByRole('checkbox', title)).toHaveCount(0);
     await expect(screen.getByRole('checkbox', other)).not.toBeChecked();
@@ -114,11 +113,11 @@ test.describe('remaining count', { tags: ['todos'] }, () => {
     await expect(screen.getByRole('status', remaining)).toBeHidden();
   });
 
-  test('keeps the count after a reload', async ({ agent, app, screen }) => {
-    await agent.act(addTodo, { params: { title: other } });
-    await agent.act(addTodo, { params: { title } });
+  test('keeps the count after a reload', async ({ todos, app, screen }) => {
+    await todos.add(other);
+    await todos.add(title);
     await screen.getByRole('checkbox', title).waitFor();
-    await agent.act(markDone, { params: { title } });
+    await todos.complete(title);
     await screen.getByRole('checkbox', title, { checked: true }).waitFor();
 
     await app.open('/');

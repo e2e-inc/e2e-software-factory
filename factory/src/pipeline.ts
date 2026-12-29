@@ -4,7 +4,7 @@ import { runAgent, type AgentError } from './agent.ts';
 import type { FactoryConfig } from './config.ts';
 import type { GitHub, Issue } from './github.ts';
 import { loadAgentPrompt, renderTask } from './prompts.ts';
-import { shellQuote, tail, Workspace } from './sandbox.ts';
+import { shellQuote, tail, Workspace, type ExecResult } from './sandbox.ts';
 import {
   implementationSchema,
   mergeSchema,
@@ -77,6 +77,8 @@ export class Factory {
   private implementation: Implementation | undefined;
   private implementerSession: string | undefined;
   private pullNumber: number | undefined;
+  /** The commit the factory or its merger last pushed. */
+  private pushedSha: string | undefined;
 
   constructor(config: FactoryConfig, github: GitHub, issue: Issue, trace: RunTrace, state: FactoryState = {}) {
     this.config = config;
@@ -322,6 +324,7 @@ export class Factory {
       throw error;
     }
     const sha = (await workspace.execOrThrow('git rev-parse HEAD')).trim();
+    this.pushedSha = sha;
 
     const evidence = await this.uploadEvidence(workspace, this.implementation!.evidence, 'implementer', stage);
     const body = renderPullRequest({
@@ -354,14 +357,17 @@ export class Factory {
   private async reviewLoop(): Promise<string> {
     let previous = '';
     for (let round = 1; round <= this.config.limits.reviewRounds; round++) {
-      const pull = await this.github.getPullRequest(this.pullNumber!);
+      const pull = await this.github.getPullRequest(this.pullNumber!, this.pushedSha);
       const headSha = pull.head.sha;
       const reviewWorkspace = await this.openWorkspace(`review-${round}`, this.branch);
-      const stage = this.trace.stage('review');
+      const stage = this.trace.stage('review', { sandboxId: reviewWorkspace.id });
       await this.status.update(`Reviewing (round ${round})`);
       try {
         await reviewWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
-        const { output, sessionId } = await this.agent<Review>(
+        const { checks, failures, suitePassed } = await this.runReviewChecks(reviewWorkspace, stage, headSha);
+        // Save a failed suite before the reviewer's exploration replaces its report.
+        if (!suitePassed) await this.collectE2eArtifacts(reviewWorkspace, stage, 'suite');
+        const { output: report, sessionId } = await this.agent<Review>(
           stage,
           'reviewer',
           'task',
@@ -375,13 +381,16 @@ export class Factory {
             round,
             previousReview: previous || '(this is the first review)',
             evidenceDir: EVIDENCE_DIR,
-            ...reviewerCommands(this.config),
+            checks: [list(checks.map((check) => `\`${check.name}\` (${check.details})`)), ...failures].join('\n\n'),
+            e2eExploreCommand: this.config.e2e.exploreCommand,
           },
           undefined,
           reviewWorkspace,
         );
-        // The verdict counts only if no blocking finding contradicts it.
-        const approved = output.verdict === 'approve' && !output.findings.some((f) => f.severity === 'blocking');
+        // The reviewer may write local probes after the factory has checked the clean commit.
+        await assertReviewHead(reviewWorkspace, headSha, { allowProbes: true });
+        const output = checkedReview(report, checks);
+        const approved = output.verdict === 'approve';
         stage.end('passed', {
           output,
           sessionId,
@@ -419,6 +428,9 @@ export class Factory {
         await this.collectE2eArtifacts(this.workspace!, fix);
         await this.gate();
         await this.publish();
+      } catch (error) {
+        if (stage.data.status === 'running') stage.end('failed', { error: (error as Error).message });
+        throw error;
       } finally {
         await reviewWorkspace.kill();
       }
@@ -427,6 +439,31 @@ export class Factory {
       `Not approved after ${this.config.limits.reviewRounds} review rounds`,
       this.config.labels.blocked,
     );
+  }
+
+  /** Verify the clean pull request commit before the reviewer can edit the checkout. */
+  private async runReviewChecks(workspace: Workspace, stage: StageTrace, headSha: string) {
+    const checks: Review['checks'] = [];
+    const failures: string[] = [];
+    const record = (command: string, { exitCode, stdout, stderr }: ExecResult) => {
+      const passed = exitCode === 0;
+      // The review on GitHub shows exit codes only. The trace and the reviewer also get a failed
+      // command's output, redacted because the suite runs with browser and model credentials.
+      const output = passed ? '' : workspace.redact(`${stdout}\n${stderr}`).trim() || '(no output)';
+      stage.log(`$ ${command} (exit ${exitCode})${output && `\n${output}`}`);
+      if (!passed) failures.push(`\`${command}\` failed:\n\`\`\`\n${tail(output, 60).slice(-8000)}\n\`\`\``);
+      checks.push({ name: command, passed, details: `exit ${exitCode}` });
+      return passed;
+    };
+    await assertReviewHead(workspace, headSha);
+    for (const command of Object.values(this.config.checks)) {
+      record(command, await workspace.exec(command));
+      await assertReviewHead(workspace, headSha);
+    }
+    const suite = await workspace.runE2e();
+    const suitePassed = record(suite.command, suite);
+    await assertReviewHead(workspace, headSha);
+    return { checks, failures, suitePassed };
   }
 
   /** Returns true when merged, false when the branch changed and needs another review. */
@@ -473,6 +510,7 @@ export class Factory {
         return true;
       }
       if (state.pushedSha) {
+        this.pushedSha = state.pushedSha;
         this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
         // Keep the implementer's sandbox on the same commit for later fixes.
         await this.workspace!.gitRemote(`fetch origin ${shellQuote(this.branch)}`);
@@ -513,13 +551,13 @@ export class Factory {
   }
 
   /** Copies the e2e report, traces, and videos of the latest run into the stage's artifacts. */
-  private async collectE2eArtifacts(workspace: Workspace, stage: StageTrace): Promise<void> {
+  private async collectE2eArtifacts(workspace: Workspace, stage: StageTrace, subdir = ''): Promise<void> {
     try {
       const copied = await workspace.download(
         ['.e2e/report.json', '.e2e/results', '.e2e/summary.md'],
-        stage.artifactsDir,
+        join(stage.artifactsDir, subdir),
       );
-      if (copied) stage.addArtifacts([`artifacts/${stage.data.id}/.e2e`]);
+      if (copied) stage.addArtifacts([join('artifacts', stage.data.id, subdir, '.e2e')]);
     } catch (error) {
       stage.log(`Could not copy e2e artifacts: ${(error as Error).message}`);
     }
@@ -664,20 +702,36 @@ function list(items: string[]): string {
   return items.length ? items.map((item) => `- ${item}`).join('\n') : '- (none)';
 }
 
-/**
- * The commands the reviewer runs itself: the static checks, the e2e suite, and an
- * exploration of what the branch changed since the base branch the reviewer fetched.
- */
-export function reviewerCommands(config: FactoryConfig): {
-  checks: string;
-  e2eCommand: string;
-  e2eExploreCommand: string;
-} {
-  return {
-    checks: renderChecks(config),
-    e2eCommand: config.e2e.command,
-    e2eExploreCommand: `${config.e2e.exploreCommand} --changed-since origin/${config.baseBranch}`,
-  };
+/** Reject a moved branch or uncommitted edits left by setup or an earlier check. */
+async function assertReviewHead(workspace: Workspace, expected: string, { allowProbes = false } = {}): Promise<void> {
+  const command = allowProbes ? 'git rev-parse HEAD' : 'git rev-parse HEAD && git status --porcelain';
+  const [actual, changes] = (await workspace.execOrThrow(command)).trimEnd().split('\n', 2);
+  if (actual !== expected) {
+    throw new Error(
+      `Review checkout ${actual} differs from pull request head ${expected}. Retry on the latest commit.`,
+    );
+  }
+  if (changes) {
+    throw new Error(`Review checkout at ${expected} has uncommitted changes. Check setup and verification commands.`);
+  }
+}
+
+/** The host's results cannot substitute for the reviewer's independent checks, or vice versa. */
+function checkedReview(report: Review, hostChecks: Review['checks']): Review {
+  const reported =
+    Array.isArray(report.checks) && report.checks.length > 0
+      ? report.checks
+      : [{ name: 'Review', passed: false, details: 'No reviewer checks were reported. Verification is required.' }];
+  const checks = [...hostChecks, ...reported];
+  const failed = checks.filter((check) => check.passed !== true);
+  const approved =
+    report.verdict === 'approve' &&
+    failed.length === 0 &&
+    !report.findings.some((finding) => finding.severity === 'blocking');
+  const summary = failed.length
+    ? `Verification failed for ${failed.map((check) => `\`${check.name}\``).join(', ')}.\n\n${report.summary}`
+    : report.summary;
+  return { ...report, checks, summary, verdict: approved ? 'approve' : 'request_changes' };
 }
 
 function renderChecks(config: FactoryConfig): string {
@@ -742,7 +796,7 @@ export function renderReview(review: Review, approved: boolean, evidence: string
   return [
     `## ${approved ? '✅ Approved' : '🔁 Changes requested'} by the reviewer agent`,
     review.summary,
-    `### Verified\n${list(review.checks.map((check) => `${check.passed ? '✅' : '❌'} **${check.name}**: ${check.details}`))}`,
+    `### Verified\n${list(review.checks.map((check) => `${check.passed === true ? '✅' : '❌'} **${check.name}**: ${check.details}`))}`,
     review.findings.length
       ? `### Findings\n${list(review.findings.map((f) => `**${f.severity}**${f.path ? ` \`${f.path}${f.line ? `:${f.line}` : ''}\`` : ''}: ${f.body}`))}`
       : '',
