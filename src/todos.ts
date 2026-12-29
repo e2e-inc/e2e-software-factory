@@ -1,4 +1,5 @@
-export type Todo = { id: string; title: string; done: boolean };
+// deadline is a calendar day (YYYY-MM-DD), kept as a string so time zones cannot shift it.
+export type Todo = { id: string; title: string; done: boolean; deadline?: string };
 
 const STORAGE_KEY = 'todos';
 
@@ -15,8 +16,10 @@ export function saveTodos(storage: Storage, todos: Todo[]): void {
   storage.setItem(STORAGE_KEY, JSON.stringify(todos));
 }
 
-export function addTodo(todos: Todo[], title: string): Todo[] {
-  return [...todos, { id: crypto.randomUUID(), title, done: false }];
+export function addTodo(todos: Todo[], title: string, deadline?: string): Todo[] {
+  const todo: Todo = { id: crypto.randomUUID(), title, done: false };
+  if (deadline) todo.deadline = deadline;
+  return [...todos, todo];
 }
 
 export function toggleTodo(todos: Todo[], id: string): Todo[] {

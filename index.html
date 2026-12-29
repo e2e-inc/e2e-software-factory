@@ -11,6 +11,10 @@
       <form class="add-form" aria-label="Add a todo">
         <label class="visually-hidden" for="new-todo">New todo</label>
         <input id="new-todo" name="title" placeholder="What needs doing?" autocomplete="off" required />
+        <label class="deadline-field">
+          Deadline (optional)
+          <input id="new-deadline" name="deadline" type="date" />
+        </label>
         <button type="submit">Add</button>
       </form>
       <ul class="todo-list" aria-label="Todos"></ul>
