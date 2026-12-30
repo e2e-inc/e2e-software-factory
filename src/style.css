@@ -1,7 +1,8 @@
 :root {
+  color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  color: #1f2328;
-  background: #f6f8fa;
+  color: light-dark(#1f2328, #e6edf3);
+  background: light-dark(#f6f8fa, #010409);
 }
 
 body {
@@ -12,8 +13,8 @@ body {
   max-width: 32rem;
   margin: 4rem auto;
   padding: 2rem;
-  background: #fff;
-  border: 1px solid #d0d7de;
+  background: light-dark(#fff, #0d1117);
+  border: 1px solid light-dark(#d0d7de, #30363d);
   border-radius: 12px;
 }
 
@@ -37,13 +38,14 @@ h1 {
   flex-direction: column;
   gap: 0.25rem;
   font-size: 0.875rem;
-  color: #656d76;
+  color: light-dark(#656d76, #9198a1);
 }
 
 .add-form input {
   padding: 0.5rem 0.75rem;
   font: inherit;
-  border: 1px solid #d0d7de;
+  background: light-dark(#fff, #0d1117);
+  border: 1px solid light-dark(#d0d7de, #30363d);
   border-radius: 6px;
 }
 
@@ -51,9 +53,9 @@ button {
   padding: 0.5rem 0.75rem;
   font: inherit;
   cursor: pointer;
-  border: 1px solid #d0d7de;
+  border: 1px solid light-dark(#d0d7de, #30363d);
   border-radius: 6px;
-  background: #f6f8fa;
+  background: light-dark(#f6f8fa, #21262d);
 }
 
 .todo-list {
@@ -66,7 +68,7 @@ button {
   gap: 0.5rem;
   align-items: center;
   padding: 0.5rem 0;
-  border-bottom: 1px solid #eaeef2;
+  border-bottom: 1px solid light-dark(#eaeef2, #21262d);
 }
 
 .todo {
@@ -79,21 +81,21 @@ button {
 
 .deadline {
   font-size: 0.875rem;
-  color: #656d76;
+  color: light-dark(#656d76, #9198a1);
   white-space: nowrap;
 }
 
 .todo.done label {
-  color: #656d76;
+  color: light-dark(#656d76, #9198a1);
   text-decoration: line-through;
 }
 
 .empty {
-  color: #656d76;
+  color: light-dark(#656d76, #9198a1);
 }
 
 .remaining {
-  color: #656d76;
+  color: light-dark(#656d76, #9198a1);
 }
 
 .visually-hidden {

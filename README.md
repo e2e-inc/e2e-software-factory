@@ -6,7 +6,7 @@ A software factory where no human writes or reviews code: label a GitHub issue `
 
 ## How it works
 
-The factory changes the small Vite + TypeScript todo app in this repository (`index.html`, `src/`). The app is the example; the factory lives in `factory/`. The screenshot above is the implementer's own proof for issue #1, which added the remaining count.
+The factory changes the small Vite + TypeScript todo app in this repository (`index.html`, `src/`). The app is the example; the factory lives in `factory/`. The screenshot above shows the remaining count, which the factory added for issue #1.
 
 ```mermaid
 flowchart LR
